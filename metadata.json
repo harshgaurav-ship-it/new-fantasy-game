@@ -1,0 +1,6 @@
+{
+  "name": "Realm of Aethelgaard",
+  "description": "A 3D open-world isekai fantasy RPG featuring six realms, sword combat, quests, save/load, procedural music and SFX, and real-time co-op.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
