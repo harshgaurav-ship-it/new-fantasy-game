@@ -34,6 +34,28 @@ import {
   sanitizeRoomCode,
 } from './coopRules';
 import {
+  clampTouchSensitivity,
+  computeVirtualJoystickVector,
+  getDefaultGraphicsQuality,
+  GRAPHICS_PRESETS,
+  loadMobileSettings,
+  normalizeGraphicsQuality,
+  normalizeTouchMode,
+  resolveTouchControlsActive,
+  saveMobileSettings,
+  SETTINGS_STORAGE_KEY,
+} from './mobileSettings';
+import {
+  canFastTravelToWaystone,
+  computeMountedMoveSpeed,
+  evaluatePhase5Unlocks,
+  getPetPassiveBonuses,
+  MOUNT_LIST,
+  PET_LIST,
+  WAYSTONE_DEFS,
+  WAYSTONE_LIST,
+} from './phase5Data';
+import {
   ATTACK_SPECS,
   BLOCK_DAMAGE_MULT,
   BLOCK_PARRY_WINDOW,
@@ -874,5 +896,306 @@ test('Phase 3 Mercenary Guild Companion Roster covers all 4 starter classes with
   }
   assert.equal(coveredClasses.size, 4, 'All 4 starter classes must be represented in COMPANION_ROSTER');
 });
+
+test('Phase 4 Virtual Analog Joystick deadzone, 360-degree analog scaling, clamping, and outer-ring Sprint', () => {
+  // Center / inside deadzone returns zero movement and no sprint
+  const center = computeVirtualJoystickVector(0, 0, 50);
+  assert.equal(center.moveX, 0);
+  assert.equal(center.moveZ, 0);
+  assert.equal(center.magnitude, 0);
+  assert.equal(center.sprinting, false);
+
+  const insideDeadzone = computeVirtualJoystickVector(5, 2, 50);
+  assert.equal(insideDeadzone.moveX, 0);
+  assert.equal(insideDeadzone.moveZ, 0);
+  assert.equal(insideDeadzone.sprinting, false);
+
+  // Mid-range analog push (50% radius -> smooth partial speed, not sprinting)
+  const midForward = computeVirtualJoystickVector(0, -25, 50);
+  assert.equal(midForward.moveX, 0);
+  assert.ok(midForward.moveZ < -0.35 && midForward.moveZ > -0.5, `Expected analog midForward, got ${midForward.moveZ}`);
+  assert.equal(midForward.sprinting, false);
+
+  // Outer-ring push (>= 78% radius) engages auto-Sprint and clamps visual knob to maxRadius
+  const sprintRight = computeVirtualJoystickVector(120, 0, 50);
+  assert.ok(Math.abs(sprintRight.moveX - 1) < 1e-6);
+  assert.equal(sprintRight.moveZ, 0);
+  assert.equal(sprintRight.sprinting, true);
+  assert.ok(Math.abs(sprintRight.clampedX - 50) < 1e-6);
+  assert.equal(sprintRight.clampedY, 0);
+
+  // Diagonal 360-degree vector is normalized so total magnitude never exceeds 1
+  const diag = computeVirtualJoystickVector(45, -45, 50);
+  assert.ok(Math.abs(Math.hypot(diag.moveX, diag.moveZ) - 1) < 1e-6);
+  assert.ok(diag.moveX > 0.7 && diag.moveZ < -0.7);
+  assert.equal(diag.sprinting, true);
+});
+
+test('Phase 4 Touch Controls resolution (Auto / On / Off) and Mobile Graphics Presets', () => {
+  // Desktop fine pointer at 1280x720 -> auto disables touch controls
+  assert.equal(resolveTouchControlsActive('auto', false, 1280, 720), false);
+  // Desktop with manual 'on' override -> enables touch controls for testing
+  assert.equal(resolveTouchControlsActive('on', false, 1280, 720), true);
+  // Mobile coarse pointer -> auto enables touch controls
+  assert.equal(resolveTouchControlsActive('auto', true, 1024, 768), true);
+  // Mobile landscape viewport (844x390) -> auto enables touch controls even without coarse pointer emulation
+  assert.equal(resolveTouchControlsActive('auto', false, 844, 390), true);
+  // Mobile portrait viewport (390x844) -> auto enables touch controls
+  assert.equal(resolveTouchControlsActive('auto', false, 390, 844), true);
+  // Explicit 'off' overrides even coarse pointer & mobile viewport
+  assert.equal(resolveTouchControlsActive('off', true, 390, 844), false);
+
+  // Default graphics quality & preset bounds
+  assert.equal(getDefaultGraphicsQuality(true), 'mobile_lite');
+  assert.equal(getDefaultGraphicsQuality(false), 'high');
+
+  const lite = GRAPHICS_PRESETS.mobile_lite;
+  const high = GRAPHICS_PRESETS.high;
+  assert.ok(lite.maxDpr <= 1.25);
+  assert.equal(lite.shadowMapSize, 512);
+  assert.equal(lite.bloomEnabled, false);
+  assert.ok(lite.cameraFar < high.cameraFar);
+  assert.ok(lite.propCullDist < high.propCullDist);
+  assert.equal(high.shadowMapSize, 2048);
+  assert.equal(high.bloomEnabled, true);
+});
+
+test('Phase 4 Mobile settings clamping, normalization, and localStorage persistence roundtrip', () => {
+  assert.equal(clampTouchSensitivity(0.05), 0.4);
+  assert.equal(clampTouchSensitivity(5.5), 2.2);
+  assert.equal(clampTouchSensitivity(1.35), 1.35);
+  assert.equal(clampTouchSensitivity(Number.NaN), 1.0);
+  assert.equal(normalizeTouchMode('invalid'), 'auto');
+  assert.equal(normalizeGraphicsQuality('ultra', 'mobile_lite'), 'mobile_lite');
+
+  const backing = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => backing.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      backing.set(k, v);
+    },
+  };
+
+  // Fresh mobile storage defaults to auto + mobile_lite
+  const freshMobile = loadMobileSettings(true, mockStorage);
+  assert.deepEqual(freshMobile, {
+    touchMode: 'auto',
+    touchSensitivity: 1.0,
+    graphicsQuality: 'mobile_lite',
+  });
+
+  // Save and reload custom settings
+  assert.equal(
+    saveMobileSettings({ touchMode: 'on', touchSensitivity: 1.65, graphicsQuality: 'medium' }, mockStorage),
+    true,
+  );
+  assert.ok(backing.has(SETTINGS_STORAGE_KEY));
+  const reloaded = loadMobileSettings(false, mockStorage);
+  assert.deepEqual(reloaded, {
+    touchMode: 'on',
+    touchSensitivity: 1.65,
+    graphicsQuality: 'medium',
+  });
+
+  // Corrupted storage falls back cleanly to environment defaults
+  backing.set(SETTINGS_STORAGE_KEY, '{not-valid-json');
+  const recovered = loadMobileSettings(false, mockStorage);
+  assert.deepEqual(recovered, {
+    touchMode: 'auto',
+    touchSensitivity: 1.0,
+    graphicsQuality: 'high',
+  });
+});
+
+test('Phase 5 Waystones exist in all 8 realms and Fast-Travel rules enforce unlocks & boss lockouts', () => {
+  assert.equal(WAYSTONE_LIST.length, 8);
+  for (const zId of ALL_ZONE_IDS) {
+    const ws = WAYSTONE_DEFS[zId];
+    assert.ok(ws, `Missing Waystone definition for zone ${zId}`);
+    assert.equal(
+      getZoneAt(ws.arrivalX, ws.arrivalZ).id,
+      zId,
+      `Waystone arrival (${ws.arrivalX}, ${ws.arrivalZ}) must fall inside ${zId}`,
+    );
+  }
+
+  // Unlocked Waystone allowed when safe
+  const ok = canFastTravelToWaystone({
+    targetZoneId: 'elf',
+    unlockedWaystones: ['village', 'elf'],
+    inBossFight: false,
+    isDowned: false,
+    fastTravelInProgress: false,
+  });
+  assert.equal(ok.allowed, true);
+
+  // Locked Waystone rejected
+  const locked = canFastTravelToWaystone({
+    targetZoneId: 'dragon',
+    unlockedWaystones: ['village', 'elf'],
+    inBossFight: false,
+    isDowned: false,
+    fastTravelInProgress: false,
+  });
+  assert.equal(locked.allowed, false);
+  assert.match(locked.reason || '', /Attune/i);
+
+  // Active boss fight blocks fast-travel even to unlocked Waystone
+  const bossBlocked = canFastTravelToWaystone({
+    targetZoneId: 'village',
+    unlockedWaystones: ['village', 'elf'],
+    inBossFight: true,
+    isDowned: false,
+    fastTravelInProgress: false,
+  });
+  assert.equal(bossBlocked.allowed, false);
+  assert.match(bossBlocked.reason || '', /boss/i);
+
+  // Downed state blocks fast-travel
+  const downedBlocked = canFastTravelToWaystone({
+    targetZoneId: 'village',
+    unlockedWaystones: ['village'],
+    inBossFight: false,
+    isDowned: true,
+    fastTravelInProgress: false,
+  });
+  assert.equal(downedBlocked.allowed, false);
+});
+
+test('Phase 5 Mounts provide ~1.7x speed boost with Dire Steppe Wolf fastest sprint and Ember Drake hover', () => {
+  assert.equal(MOUNT_LIST.length, 4);
+  const baseWalk = 6.2;
+  const baseSprint = 11.4;
+
+  const horseWalk = computeMountedMoveSpeed(baseWalk, baseSprint, false, 'warhorse');
+  const horseSprint = computeMountedMoveSpeed(baseWalk, baseSprint, true, 'warhorse');
+  const wolfSprint = computeMountedMoveSpeed(baseWalk, baseSprint, true, 'steppe_wolf');
+  const stagSprint = computeMountedMoveSpeed(baseWalk, baseSprint, true, 'fairy_stag');
+  const drakeSprint = computeMountedMoveSpeed(baseWalk, baseSprint, true, 'ember_drake');
+
+  assert.ok(horseWalk >= baseWalk * 1.65, 'Warhorse walk should be ~1.7x faster');
+  assert.ok(horseSprint > horseWalk, 'Mounted gallop should exceed mounted trot');
+  assert.ok(
+    wolfSprint > horseSprint && wolfSprint > stagSprint && wolfSprint > drakeSprint,
+    'Dire Steppe Wolf should have the fastest sprint speed',
+  );
+
+  const drake = MOUNT_LIST.find((m) => m.id === 'ember_drake')!;
+  assert.equal(drake.hovers, true);
+  assert.equal(drake.isWinged, true);
+});
+
+test('Phase 5 Loot Pets grant distinct passive perks and apply to PlayerStats & combat crit rolls', () => {
+  assert.equal(PET_LIST.length, 4);
+
+  const slime = getPetPassiveBonuses('blue_slime');
+  assert.ok(slime.goldMult >= 1.1, 'Blue Slime grants +10% Gold');
+  assert.ok(slime.pickupRadius >= 15);
+
+  const lantern = getPetPassiveBonuses('fairy_lantern');
+  assert.ok(lantern.regenMult >= 1.12, 'Pocket Fairy Lantern grants +12% Regen');
+
+  const golem = getPetPassiveBonuses('clockwork_golem');
+  assert.ok(golem.defenseMult >= 1.1, 'Clockwork Mini-Golem grants +10% Defense');
+
+  const wyrm = getPetPassiveBonuses('ember_wyrm');
+  assert.ok(wyrm.critChanceBonus >= 0.1, 'Baby Ember-Wyrm grants +10% Crit Chance');
+
+  // Verify PlayerStats applies Defense & Regen pet passives
+  const stats = new PlayerStats(() => {}, () => {});
+  stats.setPlayerClass('tank', true);
+  const baseDef = stats.defense;
+  stats.setPetBonuses(golem);
+  assert.ok(stats.defense > baseDef, 'Clockwork Mini-Golem increases total defense');
+
+  // Verify combat crit roll respects extraCritChance from Baby Ember-Wyrm
+  const spec = ATTACK_SPECS.light1; // critBonus = 0 -> base threshold = 0.20
+  const withoutWyrm = computeAttackDamage(20, spec, false, 0.5, 0.25, 0);
+  const withWyrm = computeAttackDamage(20, spec, false, 0.5, 0.25, wyrm.critChanceBonus);
+  assert.equal(withoutWyrm.isCrit, false);
+  assert.equal(withWyrm.isCrit, true);
+  assert.ok(withWyrm.damage > withoutWyrm.damage);
+});
+
+test('Phase 5 Mount & Pet unlock evaluation and SaveManager backward compatibility with Phase 4 saves', () => {
+  const initialUnlocks = evaluatePhase5Unlocks(
+    { unlockedWaystones: ['village'], defeatedBosses: [], completedQuests: [] },
+    ['warhorse'],
+    ['blue_slime'],
+  );
+  assert.deepEqual(initialUnlocks.newMounts, []);
+  assert.deepEqual(initialUnlocks.newPets, []);
+
+  const progressed = evaluatePhase5Unlocks(
+    {
+      unlockedWaystones: ['village', 'fairy', 'dwarf', 'demihuman', 'dragon'],
+      defeatedBosses: ['boss_lumeria'],
+      completedQuests: [],
+    },
+    ['warhorse'],
+    ['blue_slime'],
+  );
+  assert.ok(progressed.newMounts.includes('fairy_stag'));
+  assert.ok(progressed.newMounts.includes('steppe_wolf'));
+  assert.ok(progressed.newMounts.includes('ember_drake'));
+  assert.ok(progressed.newPets.includes('fairy_lantern'));
+  assert.ok(progressed.newPets.includes('clockwork_golem'));
+  assert.ok(progressed.newPets.includes('ember_wyrm'));
+
+  // SaveManager Phase 5 roundtrip + Phase 4 backward compatibility
+  const map = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      map.set(k, v);
+    },
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
+  };
+  const stats = new PlayerStats(() => {}, () => {});
+  const qm = new QuestManager(() => {}, () => {});
+
+  SaveManager.save(
+    {
+      heroName: 'Sora',
+      pos: { x: 6, y: 1, z: -2, yaw: 0 },
+      zoneName: ZONES.village.name,
+      timeHours: 11,
+      stats: stats.serialize(),
+      quests: qm.serialize(),
+      trackedQuestId: qm.trackedQuestId,
+      usedPickups: [],
+      unlockedWaystones: ['village', 'elf', 'dragon'],
+      unlockedMounts: ['warhorse', 'ember_drake'],
+      unlockedPets: ['blue_slime', 'ember_wyrm'],
+      equippedMountId: 'ember_drake',
+      equippedPetId: 'ember_wyrm',
+      enemiesSlain: 9,
+    },
+    mockStorage,
+  );
+  const loaded = SaveManager.load(mockStorage);
+  assert.deepEqual(loaded?.unlockedWaystones, ['village', 'elf', 'dragon']);
+  assert.equal(loaded?.equippedMountId, 'ember_drake');
+  assert.equal(loaded?.equippedPetId, 'ember_wyrm');
+
+  // Strip Phase 5 fields to simulate a legacy Phase 4 save
+  const raw = JSON.parse(map.get(SAVE_KEY)!);
+  delete raw.unlockedWaystones;
+  delete raw.unlockedMounts;
+  delete raw.unlockedPets;
+  delete raw.equippedMountId;
+  delete raw.equippedPetId;
+  map.set(SAVE_KEY, JSON.stringify(raw));
+
+  const legacy = SaveManager.load(mockStorage);
+  assert.deepEqual(legacy?.unlockedWaystones, ['village']);
+  assert.deepEqual(legacy?.unlockedMounts, ['warhorse']);
+  assert.deepEqual(legacy?.unlockedPets, ['blue_slime']);
+  assert.equal(legacy?.equippedMountId, 'warhorse');
+  assert.equal(legacy?.equippedPetId, 'blue_slime');
+});
+
 
 

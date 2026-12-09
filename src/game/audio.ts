@@ -344,4 +344,48 @@ export class AudioManager {
       this.tone(f, 0.34, 'triangle', 0.075, i * 0.065),
     );
   }
+
+  playWaystoneAttune(): void {
+    if (!this.sfxEnabled) return;
+    [440, 554.37, 659.25, 880, 1108.73].forEach((f, i) =>
+      this.tone(f, 0.42, 'sine', 0.085, i * 0.075),
+    );
+    this.tone(220, 0.75, 'triangle', 0.065, 0, 440);
+  }
+
+  playFastTravel(): void {
+    if (!this.sfxEnabled) return;
+    this.tone(260, 0.95, 'sine', 0.085, 0, 1040);
+    this.tone(390, 0.95, 'triangle', 0.065, 0.12, 1320);
+    this.noise(0.55, 1100, 0.06, 'bandpass');
+  }
+
+  playMountSummon(isWinged = false): void {
+    if (!this.sfxEnabled) return;
+    this.tone(240, 0.24, 'triangle', 0.08, 0, 520);
+    this.tone(360, 0.3, 'sine', 0.075, 0.06, 720);
+    if (isWinged) {
+      this.noise(0.28, 420, 0.095, 'bandpass');
+    } else {
+      this.noise(0.12, 260, 0.075, 'lowpass');
+    }
+  }
+
+  playHoofbeat(): void {
+    if (!this.sfxEnabled) return;
+    this.noise(0.06, this.jitter(220, 0.12), 0.055, 'lowpass');
+    this.tone(this.jitter(115, 0.08), 0.055, 'triangle', 0.04, 0, 68);
+  }
+
+  playWingFlap(): void {
+    if (!this.sfxEnabled) return;
+    this.noise(0.18, this.jitter(360, 0.12), 0.065, 'bandpass');
+    this.tone(this.jitter(140, 0.06), 0.14, 'sine', 0.035, 0, 82);
+  }
+
+  playPetSparkle(): void {
+    if (!this.sfxEnabled) return;
+    this.tone(this.jitter(784, 0.04), 0.11, 'sine', 0.065, 0, 1175);
+    this.tone(this.jitter(1318, 0.04), 0.16, 'triangle', 0.06, 0.055, 1568);
+  }
 }

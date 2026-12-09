@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Copy, Navigation, Users } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Copy, Navigation, Users, X } from 'lucide-react';
 import { getClassDef } from '../game/classes';
 import { PARTY_CALLOUTS } from '../game/coopRules';
 import { BOSS_DEFS, ZONE_CONNECTIONS, ZONE_LIST, ZONES } from '../game/worldData';
+import { MOUNT_DEFS, PET_DEFS } from '../game/phase5Data';
 import type { ChatMessage, HUDSnapshot } from '../game/types';
 
 interface GameHUDProps {
@@ -10,11 +11,14 @@ interface GameHUDProps {
   chatMessages: ChatMessage[];
   compassRef: React.RefObject<HTMLDivElement | null>;
   chatInputRef: React.RefObject<HTMLInputElement | null>;
+  mobileChatOpen: boolean;
+  onCloseMobileChat: () => void;
   onSave: () => void;
   onToggleMusic: () => void;
   onToggleSFX: () => void;
   onOpenPause: () => void;
   onOpenMap: () => void;
+  onToggleMount: () => void;
   onOpenCoop: () => void;
   onOpenGuildBoard: () => void;
   onWarpToHost: () => void;
@@ -34,11 +38,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   chatMessages,
   compassRef,
   chatInputRef,
+  mobileChatOpen,
+  onCloseMobileChat,
   onSave,
   onToggleMusic,
   onToggleSFX,
   onOpenPause,
   onOpenMap,
+  onToggleMount,
   onOpenCoop,
   onOpenGuildBoard,
   onWarpToHost,
@@ -46,11 +53,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onSendCallout,
   onSkipIntro,
 }) => {
+  const isTouch = hud.settings.touchControlsActive;
   const [chatDraft, setChatDraft] = useState('');
   const [ghostHpPct, setGhostHpPct] = useState(100);
-  const [partyCollapsed, setPartyCollapsed] = useState(false);
+  const [partyCollapsed, setPartyCollapsed] = useState(isTouch);
   const [roomCopied, setRoomCopied] = useState(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setPartyCollapsed(isTouch);
+  }, [isTouch]);
 
   const hpPct = Math.max(0, Math.min(100, (hud.stats.hp / Math.max(1, hud.stats.maxHp)) * 100));
   const stamPct = Math.max(0, Math.min(100, (hud.stats.stamina / Math.max(1, hud.stats.maxStamina)) * 100));
@@ -73,7 +85,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'auto' });
-  }, [chatMessages]);
+  }, [chatMessages, mobileChatOpen]);
 
   if (hud.phase === 'TITLE') return null;
 
@@ -120,18 +132,30 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* Main Pointer-Pass-Through HUD Wrapper */}
       <div className="fixed inset-0 pointer-events-none z-20 select-none">
-        {/* TOP-LEFT: Location, Time, Tracked Quest, Co-op Party */}
-        <div className="absolute top-3.5 left-4 w-[256px] flex flex-col gap-2">
+        {/* TOP-LEFT: Location, Compact Mobile Vitals, Tracked Quest, Co-op Party */}
+        <div
+          className={`absolute flex flex-col gap-1.5 ${isTouch ? 'w-[158px] sm:w-[216px]' : 'top-3.5 left-4 w-[256px] gap-2'}`}
+          style={
+            isTouch
+              ? {
+                  top: 'max(8px, env(safe-area-inset-top))',
+                  left: 'max(8px, env(safe-area-inset-left))',
+                }
+              : undefined
+          }
+        >
           <div
-            className="rounded-lg border border-[#e5c16b]/30 px-3.5 py-2.5 shadow-[0_6px_20px_rgba(0,0,0,0.45)]"
+            className={`rounded-lg border border-[#e5c16b]/30 shadow-[0_6px_20px_rgba(0,0,0,0.45)] ${
+              isTouch ? 'px-2.5 py-1.5' : 'px-3.5 py-2.5'
+            }`}
             style={{ background: 'rgba(11, 15, 25, 0.86)' }}
           >
-            <div className="font-display text-sm font-bold tracking-wider uppercase text-[#f0cf82]">
+            <div className={`font-display font-bold tracking-wider uppercase text-[#f0cf82] truncate ${isTouch ? 'text-xs' : 'text-sm'}`}>
               {hud.locationName}
             </div>
-            <div className="mt-0.5 text-xs text-[#cfd8ea] font-mono-num">{hud.timeDisplay}</div>
+            {!isTouch && <div className="mt-0.5 text-xs text-[#cfd8ea] font-mono-num">{hud.timeDisplay}</div>}
             {hud.fantasyHudVisible && (
-              <div className="mt-1.5 pt-1.5 border-t border-white/10 flex items-center justify-between text-[10px] font-mono-num text-[#b8c8e4]">
+              <div className={`${isTouch ? 'mt-0.5' : 'mt-1.5 pt-1.5 border-t border-white/10'} flex items-center justify-between text-[10px] font-mono-num text-[#b8c8e4]`}>
                 <span>Realms {hud.world.discoveredZones.length}/8</span>
                 <span className="text-[#f0cf82] font-bold">
                   Seals {hud.world.realmSeals.length}/6
@@ -140,30 +164,82 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             )}
           </div>
 
+          {/* Compact Top-Left Mobile Hero Vitals (keeps bottom-left clear for Virtual Joystick) */}
+          {isTouch && hud.fantasyHudVisible && (
+            <div
+              data-testid="mobile-vitals-strip"
+              className="rounded-lg border border-[#e5c16b]/35 px-2.5 py-1.5 shadow-[0_6px_18px_rgba(0,0,0,0.48)]"
+              style={{ background: 'rgba(11, 15, 25, 0.88)' }}
+            >
+              <div className="flex items-center justify-between gap-1 text-[10px] mb-1">
+                <span className="font-mono-num font-bold text-[#f0cf82]">
+                  Lv.{hud.stats.level}{' '}
+                  <span style={{ color: classDef.accentHex }}>{classDef.shortName}</span>
+                </span>
+                <span className="font-mono-num text-white font-bold">
+                  {hud.stats.hp}/{hud.stats.maxHp}
+                </span>
+              </div>
+              <div className="relative h-2 rounded-xs bg-white/10 overflow-hidden mb-1">
+                <div
+                  className="absolute inset-y-0 left-0 bg-[#f6b85c]/80 transition-[width] duration-300"
+                  style={{ width: `${ghostHpPct}%` }}
+                />
+                <div
+                  className="absolute inset-y-0 left-0 bg-[#d9383a] transition-[width] duration-100"
+                  style={{ width: `${hpPct}%` }}
+                />
+              </div>
+              <div className="h-1.5 rounded-xs bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-[#36b87c] transition-[width] duration-75"
+                  style={{ width: `${stamPct}%` }}
+                />
+              </div>
+              {hud.stats.usesMana && (
+                <div className="h-1.5 rounded-xs bg-white/10 overflow-hidden mt-1" data-testid="hud-mana-bar">
+                  <div
+                    className="h-full bg-[#4d9cff] transition-[width] duration-75"
+                    style={{ width: `${manaPct}%` }}
+                  />
+                </div>
+              )}
+              {hud.combat.empoweredTimer > 0 && (
+                <div className="mt-1 text-[9px] font-mono-num font-bold text-[#ffe8a3] uppercase tracking-wider">
+                  Counter Ready +35%
+                </div>
+              )}
+            </div>
+          )}
+
           <div
-            className="rounded-lg border border-[#e5c16b]/25 px-3.5 py-2.5 shadow-[0_6px_20px_rgba(0,0,0,0.42)]"
+            className={`rounded-lg border border-[#e5c16b]/25 shadow-[0_6px_20px_rgba(0,0,0,0.42)] ${
+              isTouch ? 'px-2.5 py-1.5' : 'px-3.5 py-2.5'
+            }`}
             style={{ background: 'rgba(11, 15, 25, 0.84)' }}
           >
             {hud.simpleObjective ? (
               <>
-                <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#e5c16b]">
+                <div className="text-[9px] sm:text-[10px] font-semibold uppercase tracking-[0.16em] text-[#e5c16b]">
                   Objective
                 </div>
-                <div className="text-xs font-bold text-white mt-0.5">{hud.simpleObjective.title}</div>
-                <p className="text-xs text-[#c7d6ec] mt-1">{hud.simpleObjective.text}</p>
+                <div className="text-[11px] sm:text-xs font-bold text-white mt-0.5 truncate">{hud.simpleObjective.title}</div>
+                <p className="text-[10px] sm:text-xs text-[#c7d6ec] mt-0.5 line-clamp-2">{hud.simpleObjective.text}</p>
               </>
             ) : hud.trackedQuest ? (
               <>
-                <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#e5c16b]">
-                  {hud.trackedQuest.type} ·{' '}
-                  {hud.trackedQuest.status === 'completed' ? 'Done' : 'Tracked'}
+                <div className="text-[9px] sm:text-[10px] font-semibold uppercase tracking-[0.16em] text-[#e5c16b] truncate">
+                  {hud.trackedQuest.type}
                 </div>
-                <div className="text-xs font-bold text-white mt-0.5">{hud.trackedQuest.title}</div>
-                <ul className="mt-1.5 flex flex-col gap-1 text-[11px] text-[#c7d6ec]">
-                  {hud.trackedQuest.objectives.map((o) => (
+                <div className="text-[11px] sm:text-xs font-bold text-white mt-0.5 truncate">{hud.trackedQuest.title}</div>
+                <ul className="mt-1 flex flex-col gap-0.5 text-[10px] sm:text-[11px] text-[#c7d6ec]">
+                  {(isTouch
+                    ? hud.trackedQuest.objectives.filter((o) => !o.done).slice(0, 1)
+                    : hud.trackedQuest.objectives
+                  ).map((o) => (
                     <li
                       key={o.id}
-                      className={o.done ? 'text-[#7ee3a2] line-through opacity-80' : ''}
+                      className={`${o.done ? 'text-[#7ee3a2] line-through opacity-80' : ''} ${isTouch ? 'truncate' : ''}`}
                     >
                       {o.done ? '✓ ' : '• '}
                       {o.text}
@@ -357,8 +433,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
         </div>
 
-        {/* TOP-CENTER: Compass Ribbon & Boss Health Bar */}
-        {hud.fantasyHudVisible && (
+        {/* TOP-CENTER: Compass Ribbon (Desktop) & Boss Health Bar */}
+        {hud.fantasyHudVisible && !isTouch && (
           <div
             className="absolute top-3.5 left-1/2 -translate-x-1/2 w-[332px] h-8 rounded-lg border border-[#e5c16b]/35 overflow-hidden shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
             style={{ background: 'rgba(11, 15, 25, 0.86)' }}
@@ -371,7 +447,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         {hud.boss.visible && (
           <div
             data-testid="boss-health-bar"
-            className={`absolute top-14 left-1/2 -translate-x-1/2 w-[min(520px,calc(100%-64px))] rounded-lg border px-4 py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.65)] ${
+            className={`absolute ${isTouch ? 'top-14' : 'top-14'} left-1/2 -translate-x-1/2 w-[min(520px,calc(100%-32px))] rounded-lg border px-3 sm:px-4 py-2 sm:py-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.65)] ${
               hud.boss.phase >= 2 ? 'border-[#d65cff]/80' : 'border-[#ff5c5c]/65'
             }`}
             style={{ background: 'rgba(19, 10, 18, 0.93)' }}
@@ -414,7 +490,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
-        {/* TOP-RIGHT: Compact Utility Toolbar + Collapsible Controls */}
+        {/* TOP-RIGHT: Desktop Utility Toolbar, Minimap & Collapsible Controls (hidden when Touch Controls active) */}
+        {!isTouch && (
         <div className="absolute top-3.5 right-4 flex flex-col items-end gap-2">
           <div className="flex items-center gap-1.5 pointer-events-auto" data-ui-interactive="true">
             {hud.fantasyHudVisible && (
@@ -422,16 +499,36 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <button
                   type="button"
                   tabIndex={-1}
-                  aria-label="World Map"
-                  title="World Map [N]"
+                  data-testid="desktop-btn-mount"
+                  aria-label={hud.mounts.mounted ? 'Dismount [H]' : 'Summon Mount [H]'}
+                  title="Summon / Dismount Mount [H]"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleMount();
+                  }}
+                  className={`px-2.5 py-1.5 rounded-md border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    hud.mounts.mounted
+                      ? 'border-[#ffd86b] text-[#ffe99e] bg-[#36260e]/92'
+                      : 'border-[#e5c16b]/35 text-[#f3e6c4] hover:bg-[#232d45]'
+                  }`}
+                  style={hud.mounts.mounted ? undefined : { background: 'rgba(11, 15, 25, 0.88)' }}
+                >
+                  {hud.mounts.mounted ? 'Riding [H]' : 'Mount [H]'}
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="desktop-btn-map"
+                  aria-label="Fast-Travel World Map"
+                  title="Fast-Travel Map [M]"
                   onClick={(e) => {
                     e.currentTarget.blur();
                     onOpenMap();
                   }}
-                  className="px-2.5 py-1.5 rounded-md border border-[#e5c16b]/35 text-xs font-semibold text-[#f3e6c4] hover:bg-[#232d45] transition-colors whitespace-nowrap cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-md border border-[#62e8ff]/45 text-xs font-semibold text-[#d7f7ff] hover:bg-[#192b40] transition-colors whitespace-nowrap cursor-pointer"
                   style={{ background: 'rgba(11, 15, 25, 0.88)' }}
                 >
-                  Map [N]
+                  Map [M]
                 </button>
                 <button
                   type="button"
@@ -513,7 +610,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <span className="font-display font-bold uppercase tracking-wider text-[#f0cf82]">
                   Eight Realms
                 </span>
-                <span className="font-mono-num text-[#9fb2d4]">[N] Expand</span>
+                <span className="font-mono-num text-[#8be8ff]">
+                  [M] Travel {hud.world.unlockedWaystones.length}/8
+                </span>
               </div>
               <svg viewBox="0 0 216 120" className="w-full h-[112px] block rounded bg-[#0c111d] border border-white/8">
                 {/* Road connections between the 8 zones */}
@@ -540,6 +639,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 {ZONE_LIST.map((z) => {
                   const pt = worldToMiniMap(z.center.x, z.center.z);
                   const discovered = hud.world.discoveredZones.includes(z.id);
+                  const waystoneOpen = hud.world.unlockedWaystones.includes(z.id);
                   const isCurrent = hud.world.currentZoneId === z.id;
                   const bossDef = z.bossId ? BOSS_DEFS[z.bossId] : null;
                   const bossSlain = bossDef ? hud.world.defeatedBosses.includes(bossDef.id) : false;
@@ -554,6 +654,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                         strokeWidth={isCurrent ? 1.8 : 1.1}
                         opacity={discovered ? 0.95 : 0.6}
                       />
+                      {waystoneOpen && (
+                        <rect
+                          x={pt.x - 7.5}
+                          y={pt.y - 5.5}
+                          width={3.6}
+                          height={3.6}
+                          transform={`rotate(45 ${pt.x - 5.7} ${pt.y - 3.7})`}
+                          fill="#62e8ff"
+                          stroke="#0b0e17"
+                          strokeWidth="0.6"
+                        />
+                      )}
                       {bossDef && (
                         <circle
                           cx={pt.x + 5.2}
@@ -649,17 +761,22 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <span className="text-[#f0cf82] font-mono-num font-bold">Q</span> Potion
               </div>
               <div>
-                <span className="text-[#f0cf82] font-mono-num font-bold">I/J/M/N</span> Menus ·{' '}
+                <span className="text-[#f0cf82] font-mono-num font-bold">H</span> Mount ·{' '}
+                <span className="text-[#f0cf82] font-mono-num font-bold">M</span> Fast-Travel ·{' '}
+                <span className="text-[#f0cf82] font-mono-num font-bold">I/J/O</span> Bag/Quest/Co-op
+              </div>
+              <div>
                 <span className="text-[#f0cf82] font-mono-num font-bold">T/Enter</span> Chat ·{' '}
                 <span className="text-[#f0cf82] font-mono-num font-bold">Y</span> Time ·{' '}
-                <span className="text-[#f0cf82] font-mono-num font-bold">H</span> Hide
+                <span className="text-[#f0cf82] font-mono-num font-bold">G</span> Hide
               </div>
             </div>
           )}
         </div>
+        )}
 
-        {/* BOTTOM-LEFT: Combat Stance Strip + Hero Vitals & Equipment Readout */}
-        {hud.fantasyHudVisible && (
+        {/* BOTTOM-LEFT: Desktop Combat Stance Strip + Hero Vitals (hidden when Touch Controls active) */}
+        {hud.fantasyHudVisible && !isTouch && (
           <div className="absolute bottom-4 left-4 w-[292px] flex flex-col gap-2">
             {/* Compact Combat Stance Strip (Combo/Class, Block/Aim/Ward, Heavy Charge, Dodge Readiness) */}
             <div
@@ -935,18 +1052,54 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 </span>
                 <span className="font-mono-num font-bold">{hud.stats.gold}g</span>
               </div>
+
+              {/* Active Mount & Loot Pet Strip */}
+              <div className="mt-1.5 pt-1.5 border-t border-white/8 flex items-center justify-between gap-2 text-[10px]">
+                <span
+                  className={`truncate font-semibold ${hud.mounts.mounted ? 'text-[#ffe680]' : 'text-[#a6b8d8]'}`}
+                >
+                  [H] {MOUNT_DEFS[hud.mounts.equippedMountId].name}
+                  {hud.mounts.mounted ? ' · Riding' : ''}
+                </span>
+                <span className="truncate font-semibold text-[#7ee8ff] shrink-0">
+                  {hud.pets.equippedPetId ? PET_DEFS[hud.pets.equippedPetId].perkLabel : 'No Pet'}
+                </span>
+              </div>
             </div>
           </div>
         )}
 
-        {/* BOTTOM-RIGHT: Co-op & Adventure Chat with One-Click Callout Pings */}
-        {hud.fantasyHudVisible && (
+        {/* Co-op & Adventure Chat (Bottom-Right on Desktop, Top-Center Drawer when toggled on Mobile) */}
+        {hud.fantasyHudVisible && (!isTouch || mobileChatOpen) && (
           <div
             data-ui-interactive="true"
             data-testid="party-chat-box"
-            className="absolute bottom-4 right-4 w-[298px] rounded-lg border border-white/15 p-2.5 pointer-events-auto shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
-            style={{ background: 'rgba(11, 15, 25, 0.86)' }}
+            className={
+              isTouch
+                ? 'fixed left-1/2 -translate-x-1/2 z-40 w-[min(350px,92vw)] rounded-xl border border-[#7dd3fc]/45 p-2.5 pointer-events-auto shadow-[0_12px_36px_rgba(0,0,0,0.72)]'
+                : 'absolute bottom-4 right-4 w-[298px] rounded-lg border border-white/15 p-2.5 pointer-events-auto shadow-[0_8px_24px_rgba(0,0,0,0.45)]'
+            }
+            style={{
+              background: isTouch ? 'rgba(10, 15, 27, 0.96)' : 'rgba(11, 15, 25, 0.86)',
+              ...(isTouch ? { top: 'max(60px, calc(env(safe-area-inset-top) + 56px))' } : {}),
+            }}
           >
+            {isTouch && (
+              <div className="flex items-center justify-between mb-1.5 pb-1 border-b border-white/10">
+                <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#8ad8ff]">
+                  Party Chat &amp; Callouts
+                </span>
+                <button
+                  type="button"
+                  data-testid="close-mobile-chat"
+                  onClick={onCloseMobileChat}
+                  aria-label="Close Party Chat"
+                  className="min-w-[32px] min-h-[32px] rounded-md bg-white/8 text-[#dce6f8] flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
             {/* Quick Callout Pings */}
             <div className="grid grid-cols-4 gap-1 mb-1.5">
               {PARTY_CALLOUTS.map((callout) => (
@@ -1076,9 +1229,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-white/80 shadow-[0_0_6px_#000]" />
         )}
 
-        {/* Pointer Lock Hint */}
-        {!hud.pointerLocked && hud.canLockPointer && !hud.boss.visible && (
+        {/* Pointer Lock Hint (Desktop only) */}
+        {!isTouch && !hud.pointerLocked && hud.canLockPointer && !hud.boss.visible && (
           <div
+            data-testid="desktop-pointer-hint"
             className="absolute top-14 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-md border border-[#e5c16b]/30 text-xs text-[#f0cf82] whitespace-nowrap"
             style={{ background: 'rgba(11, 15, 25, 0.84)' }}
           >
@@ -1090,15 +1244,21 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         {/* Toast Notification */}
         {hud.toast && !hud.storyBeat && (
           <div
-            className={`absolute left-1/2 -translate-x-1/2 rounded-lg border border-[#e5c16b]/70 px-5 py-2 text-center shadow-[0_10px_28px_rgba(0,0,0,0.6)] ${
-              hud.boss.visible ? 'top-32' : 'top-24'
+            className={`absolute left-1/2 -translate-x-1/2 rounded-lg border border-[#e5c16b]/70 text-center shadow-[0_10px_28px_rgba(0,0,0,0.6)] ${
+              isTouch
+                ? hud.boss.visible
+                  ? 'top-24 px-3.5 py-1.5'
+                  : 'top-14 px-3.5 py-1.5'
+                : hud.boss.visible
+                  ? 'top-32 px-5 py-2'
+                  : 'top-24 px-5 py-2'
             }`}
             style={{ background: 'rgba(18, 24, 38, 0.94)' }}
           >
             <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#f0cf82]">
               {hud.toast.tag}
             </div>
-            <div className="text-sm font-semibold text-white">{hud.toast.msg}</div>
+            <div className={`${isTouch ? 'text-xs' : 'text-sm'} font-semibold text-white`}>{hud.toast.msg}</div>
           </div>
         )}
 
@@ -1121,11 +1281,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
         {/* Zone Arrival Banner (never collides with active Boss Health Bar or Story-Beat Banner) */}
         {hud.zoneBanner && !hud.boss.visible && !hud.storyBeat && (
-          <div className="fixed top-[23%] left-1/2 -translate-x-1/2 text-center pointer-events-none">
-            <h2 className="font-display text-3xl sm:text-5xl font-bold tracking-[0.14em] uppercase text-[#fff5d6] world-label-shadow">
+          <div className={`fixed left-1/2 -translate-x-1/2 text-center pointer-events-none ${isTouch ? 'top-[18%]' : 'top-[23%]'}`}>
+            <h2 className={`font-display font-bold tracking-[0.14em] uppercase text-[#fff5d6] world-label-shadow ${isTouch ? 'text-2xl sm:text-4xl' : 'text-3xl sm:text-5xl'}`}>
               {hud.zoneBanner.title}
             </h2>
-            <p className="mt-1.5 text-xs sm:text-sm font-semibold tracking-[0.2em] uppercase text-[#f0cf82] world-label-shadow">
+            <p className="mt-1 text-[11px] sm:text-sm font-semibold tracking-[0.2em] uppercase text-[#f0cf82] world-label-shadow">
               {hud.zoneBanner.subtitle}
             </p>
           </div>
@@ -1150,7 +1310,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               }}
               className="px-2.5 py-1 rounded bg-[#dfb152] hover:bg-[#ecc26a] text-[#141008] text-[11px] font-bold cursor-pointer whitespace-nowrap"
             >
-              Co-op [M]
+              Co-op [O]
             </button>
           </div>
         )}
@@ -1215,8 +1375,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
-        {/* Interact Prompt */}
-        {hud.interactPrompt && (
+        {/* Desktop Interact Prompt (Touch Controls renders interactive contextual button instead) */}
+        {!isTouch && hud.interactPrompt && (
           <div
             className="absolute bottom-28 left-1/2 -translate-x-1/2 rounded-lg border border-[#e5c16b]/75 px-4 py-2 text-sm font-semibold text-[#fff6db] whitespace-nowrap shadow-[0_6px_20px_rgba(0,0,0,0.65)]"
             style={{ background: 'rgba(11, 16, 28, 0.92)' }}
@@ -1229,7 +1389,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         {/* Caption Bar */}
         {hud.caption && (
           <div
-            className="absolute bottom-6 left-1/2 -translate-x-1/2 max-w-[500px] rounded-lg border border-[#e5c16b]/30 px-4 py-2.5 text-center text-sm text-[#eef2fb]"
+            className={`absolute left-1/2 -translate-x-1/2 rounded-lg border border-[#e5c16b]/30 px-3.5 py-1.5 text-center text-xs sm:text-sm text-[#eef2fb] ${
+              isTouch
+                ? 'bottom-[244px] sm:bottom-3 max-w-[min(320px,88vw)] sm:max-w-[min(310px,46vw)]'
+                : 'bottom-6 max-w-[500px]'
+            }`}
             style={{ background: 'rgba(10, 14, 24, 0.90)' }}
           >
             {hud.caption}
@@ -1246,10 +1410,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               e.currentTarget.blur();
               onSkipIntro();
             }}
-            className="pointer-events-auto absolute bottom-4 right-4 px-3.5 py-2 rounded-lg border border-[#e5c16b]/40 text-xs font-semibold text-[#f3e6c4] hover:bg-[#232d45] cursor-pointer"
+            className={`pointer-events-auto absolute min-h-[44px] px-4 py-2 rounded-lg border border-[#e5c16b]/45 text-xs font-semibold text-[#f3e6c4] hover:bg-[#232d45] cursor-pointer ${
+              isTouch ? 'right-4 bottom-4' : 'bottom-4 right-4'
+            }`}
             style={{ background: 'rgba(11, 15, 25, 0.88)' }}
           >
-            Skip Intro [Tab]
+            {isTouch ? 'Skip Intro' : 'Skip Intro [Tab]'}
           </button>
         )}
       </div>

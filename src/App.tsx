@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActiveModal, GameEngine } from './game/engine';
 import { SaveManager } from './game/saveManager';
 import { TitleScreen } from './components/TitleScreen';
 import { GameHUD } from './components/GameHUD';
+import { TouchControls } from './components/TouchControls';
 import { Modals } from './components/Modals';
 import { ClassSelectModal } from './components/ClassSelectModal';
 import type { ChatMessage, DialogueState, HUDSnapshot } from './game/types';
@@ -63,11 +64,21 @@ function createInitialSnapshot(): HUDSnapshot {
     world: {
       currentZoneId: 'village',
       discoveredZones: ['village'],
+      unlockedWaystones: ['village'],
       defeatedBosses: [],
       realmSeals: [],
       playerX: 0,
       playerZ: 0,
       playerYaw: 0,
+    },
+    mounts: {
+      mounted: false,
+      equippedMountId: 'warhorse',
+      unlockedMounts: ['warhorse'],
+    },
+    pets: {
+      equippedPetId: 'blue_slime',
+      unlockedPets: ['blue_slime'],
     },
     party: {
       connected: false,
@@ -129,6 +140,13 @@ function createInitialSnapshot(): HUDSnapshot {
       empoweredTimer: 0,
       lockTarget: null,
     },
+    settings: {
+      touchMode: 'auto',
+      touchSensitivity: 1.0,
+      graphicsQuality: 'high',
+      touchControlsActive: false,
+      isMobileDevice: false,
+    },
   };
 }
 
@@ -143,6 +161,7 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
   const [dialogue, setDialogue] = useState<DialogueState | null>(null);
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
 
   useEffect(() => {
     const mountEl = canvasMountRef.current;
@@ -155,9 +174,11 @@ export default function App() {
       onModalChange: (modal, dlg) => {
         setActiveModal(modal);
         setDialogue(dlg);
+        if (modal !== 'none') setMobileChatOpen(false);
       },
       onFocusChat: () => {
-        chatInputRef.current?.focus();
+        setMobileChatOpen(true);
+        window.setTimeout(() => chatInputRef.current?.focus(), 0);
       },
     });
 
@@ -170,13 +191,43 @@ export default function App() {
 
   // Re-attach compass track DOM node whenever fantasy HUD mounts/unmounts
   useEffect(() => {
-    if (hud.fantasyHudVisible && compassTrackRef.current) {
+    if (hud.fantasyHudVisible && !hud.settings.touchControlsActive && compassTrackRef.current) {
       engineRef.current?.attachCompassTrack(compassTrackRef.current);
     }
-  }, [hud.fantasyHudVisible]);
+  }, [hud.fantasyHudVisible, hud.settings.touchControlsActive]);
+
+  const handleTouchMove = useCallback((mx: number, mz: number, sprint: boolean) => {
+    engineRef.current?.setVirtualMove(mx, mz, sprint);
+  }, []);
+  const handleTouchLook = useCallback((dx: number, dy: number) => {
+    engineRef.current?.addTouchLook(dx, dy);
+  }, []);
+  const handleTouchAttack = useCallback((held: boolean) => {
+    engineRef.current?.setTouchAttack(held);
+  }, []);
+  const handleTouchBlock = useCallback((held: boolean) => {
+    engineRef.current?.setTouchBlock(held);
+  }, []);
+  const handleTouchDodge = useCallback(() => {
+    engineRef.current?.triggerTouchDodge();
+  }, []);
+  const handleTouchJump = useCallback(() => {
+    engineRef.current?.triggerTouchJump();
+  }, []);
+  const handleTouchLockOn = useCallback(() => {
+    engineRef.current?.triggerTouchLockOn();
+  }, []);
+  const handleTouchInteract = useCallback((held: boolean) => {
+    engineRef.current?.setTouchInteract(held);
+  }, []);
+
+  const showTouchOverlay =
+    hud.settings.touchControlsActive &&
+    activeModal === 'none' &&
+    (hud.phase === 'FANTASY_PLAY' || hud.phase === 'BEDROOM_MORNING' || hud.phase === 'BEDROOM_NIGHT');
 
   return (
-    <main className="relative w-screen h-screen overflow-hidden bg-[#090b12]">
+    <main className="relative w-screen h-[100dvh] overflow-hidden bg-[#090b12]">
       {/* Isolated WebGL Canvas Container (never re-rendered on HUD changes) */}
       <div ref={canvasMountRef} className="fixed inset-0 z-0" />
 
@@ -197,6 +248,7 @@ export default function App() {
         }
         onToggleMusic={() => engineRef.current?.toggleMusic()}
         onToggleSFX={() => engineRef.current?.toggleSFX()}
+        onSetGraphicsQuality={(q) => engineRef.current?.setGraphicsQuality(q)}
       />
 
       {/* Active Gameplay HUD */}
@@ -205,11 +257,14 @@ export default function App() {
         chatMessages={chatMessages}
         compassRef={compassTrackRef}
         chatInputRef={chatInputRef}
+        mobileChatOpen={mobileChatOpen}
+        onCloseMobileChat={() => setMobileChatOpen(false)}
         onSave={() => engineRef.current?.saveGame(false)}
         onToggleMusic={() => engineRef.current?.toggleMusic()}
         onToggleSFX={() => engineRef.current?.toggleSFX()}
         onOpenPause={() => engineRef.current?.openPauseMenu()}
         onOpenMap={() => engineRef.current?.openModal('map')}
+        onToggleMount={() => engineRef.current?.toggleMount()}
         onOpenCoop={() => engineRef.current?.openModal('mp')}
         onOpenGuildBoard={() => engineRef.current?.openModal('guild_board')}
         onWarpToHost={() => engineRef.current?.warpToHost()}
@@ -217,6 +272,30 @@ export default function App() {
         onSendCallout={(callout) => engineRef.current?.sendQuickCallout(callout)}
         onSkipIntro={() => engineRef.current?.skipBedroomIntro()}
       />
+
+      {/* Ergonomic Multi-Touch Mobile Gameplay Controls */}
+      {showTouchOverlay && (
+        <TouchControls
+          hud={hud}
+          chatOpen={mobileChatOpen}
+          onMove={handleTouchMove}
+          onCameraLook={handleTouchLook}
+          onAttackChange={handleTouchAttack}
+          onBlockChange={handleTouchBlock}
+          onDodge={handleTouchDodge}
+          onJump={handleTouchJump}
+          onLockOn={handleTouchLockOn}
+          onInteractChange={handleTouchInteract}
+          onQuickPotion={() => engineRef.current?.useQuickPotion()}
+          onOpenInventory={() => engineRef.current?.openModal('inventory')}
+          onOpenQuests={() => engineRef.current?.openModal('questlog')}
+          onToggleChat={() => setMobileChatOpen((v) => !v)}
+          onToggleMount={() => engineRef.current?.toggleMount()}
+          onOpenMap={() => engineRef.current?.openModal('map')}
+          onQuickSave={() => engineRef.current?.saveGame(false)}
+          onOpenPause={() => engineRef.current?.openPauseMenu()}
+        />
+      )}
 
       {/* Interactive Modals (Dialogue, Quests, Inventory, Co-op, Guild Board, Pause, Victory/Defeat) */}
       <Modals
@@ -227,6 +306,10 @@ export default function App() {
         onTrackQuest={(id) => engineRef.current?.trackQuest(id)}
         onSelectTitle={(id) => engineRef.current?.setActiveTitle(id)}
         onUseItem={(id) => engineRef.current?.useInventoryItem(id)}
+        onFastTravel={(zoneId) => engineRef.current?.fastTravelToWaystone(zoneId)}
+        onToggleMount={() => engineRef.current?.toggleMount()}
+        onEquipMount={(id) => engineRef.current?.equipMount(id)}
+        onEquipPet={(id) => engineRef.current?.equipPet(id)}
         onSetCoopMode={(mode) => engineRef.current?.setCoopMode(mode)}
         onHostRoom={(room, name, mode) =>
           engineRef.current?.connectCoop(room, name, true, false, mode) ?? Promise.resolve(null)
@@ -246,6 +329,9 @@ export default function App() {
         onOpenMap={() => engineRef.current?.openModal('map')}
         onToggleMusic={() => engineRef.current?.toggleMusic()}
         onToggleSFX={() => engineRef.current?.toggleSFX()}
+        onSetTouchMode={(m) => engineRef.current?.setTouchMode(m)}
+        onSetTouchSensitivity={(v) => engineRef.current?.setTouchSensitivity(v)}
+        onSetGraphicsQuality={(q) => engineRef.current?.setGraphicsQuality(q)}
         onReturnTitle={() => engineRef.current?.returnToTitle()}
         onContinueVictory={() => engineRef.current?.continueAfterVictory()}
         onNewStory={() => engineRef.current?.startNewStory()}
@@ -257,6 +343,7 @@ export default function App() {
         <ClassSelectModal
           currentClass={hud.stats.playerClass}
           required={engineRef.current?.isClassSelectRequired() ?? false}
+          touchControlsActive={hud.settings.touchControlsActive}
           onSelectClass={(cls) => engineRef.current?.selectPlayerClass(cls)}
           onClose={() => engineRef.current?.closeAllModals()}
         />

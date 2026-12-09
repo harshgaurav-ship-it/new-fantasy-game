@@ -978,7 +978,7 @@ export class PlayerCharacter {
     this.squashY = 0.84;
   }
 
-  updateAnimation(dt: number, speed: number, isSprinting: boolean, isGrounded: boolean): void {
+  updateAnimation(dt: number, speed: number, isSprinting: boolean, isGrounded: boolean, isMounted = false): void {
     this.animTime += dt;
     const damp = 1 - Math.exp(-12 * dt);
     this.squashX = lerp(this.squashX, 1, damp);
@@ -1016,6 +1016,8 @@ export class PlayerCharacter {
     const amp = isSprinting ? 0.94 : clamp(speed / 6.0, 0.25, 0.7);
     let lL = 0;
     let rL = 0;
+    let leftLegZ = 0;
+    let rightLegZ = 0;
     let lA = 0;
     let rA = -0.18;
     let bY = 0;
@@ -1035,6 +1037,19 @@ export class PlayerCharacter {
       rL = 0.65;
       this.dodgeRingMat.opacity = Math.sin(dp * Math.PI) * 0.78;
       this.dodgeRing.scale.setScalar(0.85 + dp * 1.35);
+    } else if (isMounted) {
+      this.dodgeRingMat.opacity = 0;
+      const gallopBob = mv ? Math.sin(this.animTime * (isSprinting ? 14 : 10)) * 0.045 : Math.sin(this.animTime * 2.4) * 0.015;
+      // Seated astride the saddle: legs angled forward and splayed around the mount's flanks
+      lL = -0.72;
+      rL = -0.72;
+      leftLegZ = 0.28;
+      rightLegZ = -0.28;
+      lA = -0.58 + gallopBob * 1.1;
+      rA = -0.58 + gallopBob * 1.1;
+      rightArmZ = 0.12;
+      bY = gallopBob;
+      lean = mv ? (isSprinting ? 0.16 : 0.08) : 0.02;
     } else {
       this.dodgeRingMat.opacity = 0;
       if (!isGrounded) {
@@ -1252,9 +1267,11 @@ export class PlayerCharacter {
 
     const sm = 1 - Math.exp(-15 * dt);
     this.leftLegPivot.rotation.x = lerp(this.leftLegPivot.rotation.x, lL, sm);
+    this.leftLegPivot.rotation.z = lerp(this.leftLegPivot.rotation.z, leftLegZ, sm);
     this.rightLegPivot.rotation.x = lerp(this.rightLegPivot.rotation.x, rL, sm);
+    this.rightLegPivot.rotation.z = lerp(this.rightLegPivot.rotation.z, rightLegZ, sm);
     this.leftArmPivot.rotation.x = lerp(this.leftArmPivot.rotation.x, lA, sm);
-    this.leftArmPivot.rotation.z = lerp(this.leftArmPivot.rotation.z, leftArmZ, sm);
+    this.leftArmPivot.rotation.z = lerp(this.leftArmPivot.rotation.z, isMounted ? -0.12 : leftArmZ, sm);
     this.rightArmPivot.rotation.x = lerp(this.rightArmPivot.rotation.x, rA, sm);
     this.rightArmPivot.rotation.z = lerp(this.rightArmPivot.rotation.z, rightArmZ, sm);
     this.swordGroup.rotation.x = lerp(this.swordGroup.rotation.x, swordRotX, sm);
@@ -2173,6 +2190,7 @@ export interface EnemyEntity {
 export interface LootDrop {
   itemId: string;
   name: string;
+  goldAmount?: number;
   mesh: THREE.Group;
   pos: THREE.Vector3;
   radius: number;
@@ -2244,6 +2262,7 @@ export class CombatManager {
   lootDrops: LootDrop[] = [];
   boss: EnemyEntity | null = null;
   private animTime = 0;
+  private bonusCritChance = 0;
 
   private overlaysEl: HTMLElement;
   private audio: AudioManager;
@@ -2275,6 +2294,10 @@ export class CombatManager {
     this.onSpawnPopup = onSpawnPopup;
     this.onWizardBoltHit = onWizardBoltHit;
     this.spawnAllEnemies();
+  }
+
+  setBonusCritChance(bonus: number): void {
+    this.bonusCritChance = clamp(bonus, 0, 0.5);
   }
 
   getActiveTargetCandidates(): TargetCandidate[] {
@@ -3474,7 +3497,14 @@ export class CombatManager {
       e.model.telegraphMat.opacity = 0;
       e.model.dangerGlint.visible = false;
 
-      const { damage: dmg, isCrit } = computeAttackDamage(atk, spec, empowered, Math.random(), Math.random());
+      const { damage: dmg, isCrit } = computeAttackDamage(
+        atk,
+        spec,
+        empowered,
+        Math.random(),
+        Math.random(),
+        this.bonusCritChance,
+      );
       if (net.connected && !net.isHost) {
         e.hitFlash = 0.22;
         this.audio.playHit(isCrit);
@@ -3533,7 +3563,14 @@ export class CombatManager {
       if (e.dead) continue;
       const dist = Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z);
       if (dist > splashRadius + e.radius) continue;
-      const { damage: dmg, isCrit } = computeAttackDamage(p.atk, p.spec, p.empowered, Math.random(), Math.random());
+      const { damage: dmg, isCrit } = computeAttackDamage(
+        p.atk,
+        p.spec,
+        p.empowered,
+        Math.random(),
+        Math.random(),
+        this.bonusCritChance,
+      );
       if (net && net.connected && !net.isHost) {
         e.hitFlash = 0.22;
         this.audio.playHit(isCrit);
@@ -3589,7 +3626,14 @@ export class CombatManager {
 
       hitEnemyIds.add(e.id);
       hitAny = true;
-      const { damage: dmg, isCrit } = computeAttackDamage(atk, spec, empowered, Math.random(), Math.random());
+      const { damage: dmg, isCrit } = computeAttackDamage(
+        atk,
+        spec,
+        empowered,
+        Math.random(),
+        Math.random(),
+        this.bonusCritChance,
+      );
       if (net.connected && !net.isHost) {
         e.hitFlash = 0.2;
         this.audio.playHit(isCrit);
@@ -3639,13 +3683,54 @@ export class CombatManager {
       if (e.kind === 'dragon_boss') {
         this.spawnLootOrb(e.pos.x - 1.4, e.pos.z, 'dragonheart_blade');
         this.spawnLootOrb(e.pos.x + 1.4, e.pos.z, 'dragon_scale');
+        this.spawnGoldOrb(e.pos.x, e.pos.z + 1.4, 80);
       } else if (e.epicDropId) {
         this.spawnLootOrb(e.pos.x, e.pos.z, e.epicDropId);
+        this.spawnGoldOrb(e.pos.x + 1.1, e.pos.z + 0.9, 35);
       }
-    } else if (Math.random() < 0.72) {
-      this.spawnLootOrb(e.pos.x, e.pos.z, e.lootTable[Math.floor(Math.random() * e.lootTable.length)]);
+    } else {
+      this.spawnGoldOrb(e.pos.x + 0.65, e.pos.z - 0.4, Math.max(8, Math.round(e.gold * 0.4)));
+      if (Math.random() < 0.72) {
+        this.spawnLootOrb(e.pos.x - 0.55, e.pos.z + 0.35, e.lootTable[Math.floor(Math.random() * e.lootTable.length)]);
+      }
     }
     this.onEnemyKilled(e);
+  }
+
+  spawnGoldOrb(x: number, z: number, amount: number): void {
+    const goldVal = Math.max(1, Math.round(amount));
+    const y = getTerrainHeight(x, z);
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    const coin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.28, 0.08, 12),
+      new THREE.MeshStandardMaterial({
+        color: 0xffd75e,
+        emissive: 0xd4921c,
+        emissiveIntensity: 1.1,
+        roughness: 0.22,
+        metalness: 0.85,
+      }),
+    );
+    coin.rotation.x = Math.PI / 2;
+    coin.position.y = 0.65;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.32, 0.46, 16),
+      new THREE.MeshBasicMaterial({ color: 0xffe073, side: THREE.DoubleSide, transparent: true, opacity: 0.7 }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.07;
+    g.add(coin, ring);
+    this.group.add(g);
+    this.lootDrops.push({
+      itemId: '__gold__',
+      name: `${goldVal} Gold`,
+      goldAmount: goldVal,
+      mesh: g,
+      pos: new THREE.Vector3(x, y, z),
+      radius: 2.6,
+      life: 90,
+    });
   }
 
   spawnLootOrb(x: number, z: number, itemId: string): void {
@@ -4382,7 +4467,14 @@ export class CombatManager {
               break;
             }
 
-            const { damage: dmg, isCrit } = computeAttackDamage(pp.atk, pp.spec, pp.empowered, Math.random(), Math.random());
+            const { damage: dmg, isCrit } = computeAttackDamage(
+              pp.atk,
+              pp.spec,
+              pp.empowered,
+              Math.random(),
+              Math.random(),
+              this.bonusCritChance,
+            );
             if (pp.kind === 'arcane_bolt') {
               this.onWizardBoltHit?.();
               this.particles.burst(pp.pos.x, pp.pos.y, pp.pos.z, 14, 0x7dd3fc, 5.2, 0.9, 3.0);

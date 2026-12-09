@@ -45,6 +45,40 @@ import { openStoryDialogue } from './storyDialogues';
 import { createProceduralTextureBank, type ProceduralTextureBank } from './textures';
 import { BedroomScene, Collider, DayNightCycle, FantasyWorld, QuestPickup, WorldInteractable } from './worldScenes';
 import { clamp, getTerrainHeight, getZoneAt, ITEM_DB, lerp, lerpAngle, normalizeAngle, TITLE_DB, ZONES } from './worldData';
+import {
+  clampTouchSensitivity,
+  detectMobileEnvironment,
+  GRAPHICS_PRESETS,
+  loadMobileSettings,
+  normalizeGraphicsQuality,
+  normalizeTouchMode,
+  resolveTouchControlsActive,
+  saveMobileSettings,
+  type GraphicsQuality,
+  type MobileSettings,
+  type TouchControlsMode,
+} from './mobileSettings';
+import { buildMountRig, buildPetRig, type MountRig, type PetRig } from './mountsAndPets3d';
+import {
+  canFastTravelToWaystone,
+  computeMountedMoveSpeed,
+  DEFAULT_MOUNT_ID,
+  DEFAULT_PET_ID,
+  DEFAULT_UNLOCKED_WAYSTONES,
+  evaluatePhase5Unlocks,
+  getPetPassiveBonuses,
+  MOUNT_DEFS,
+  normalizeMountId,
+  normalizePetId,
+  normalizeUnlockedMounts,
+  normalizeUnlockedPets,
+  normalizeUnlockedWaystones,
+  PET_DEFS,
+  WAYSTONE_DEFS,
+  type MountDef,
+  type MountId,
+  type PetId,
+} from './phase5Data';
 import type {
   ChatMessage,
   CompassMarker,
@@ -81,6 +115,12 @@ interface RemotePlayerVisual {
   lastAnim: string;
   highLod: boolean;
   data: NetPlayerState;
+  mountRig: MountRig | null;
+  mountId: MountId | null;
+  petRig: PetRig | null;
+  petId: PetId | null;
+  petPos: THREE.Vector3;
+  petYaw: number;
 }
 
 export type ActiveModal =
@@ -128,12 +168,21 @@ class InputManager {
   lockOnRequested = false;
   doubleTapDodge: { mf: number; mr: number } | null = null;
   canLockPointer: () => boolean = () => false;
+  allowPointerLock = true;
+  virtualMoveX = 0;
+  virtualMoveZ = 0;
+  virtualSprint = false;
 
   private lmbDown = false;
   private lmbHoldTime = 0;
   private lmbHeavyFired = false;
   private rmbBlocking = false;
   private rmbJustPressed = false;
+  private virtualAttackDown = false;
+  private virtualBlockDown = false;
+  private virtualInteractDown = false;
+  private virtualDodgeRequested = false;
+  private virtualJumpRequested = false;
   private pointerLockGraceFrames = 0;
   private mmbDown = false;
   private mmbDragDist = 0;
@@ -239,7 +288,7 @@ class InputManager {
         return;
       }
       if (e.button === 0) {
-        if (!this.pointerLocked) {
+        if (this.allowPointerLock && !this.pointerLocked) {
           this.canvas.requestPointerLock?.();
         }
         if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) {
@@ -343,6 +392,90 @@ class InputManager {
     return v;
   }
 
+  setVirtualMove(moveX: number, moveZ: number, sprinting: boolean): void {
+    this.virtualMoveX = clamp(moveX, -1, 1);
+    this.virtualMoveZ = clamp(moveZ, -1, 1);
+    this.virtualSprint = sprinting;
+  }
+
+  addVirtualLook(dx: number, dy: number): void {
+    this.mouseDX += clamp(dx, -90, 90);
+    this.mouseDY += clamp(dy, -90, 90);
+  }
+
+  setVirtualAttackHeld(held: boolean): void {
+    if (held) {
+      if (!this.virtualAttackDown) {
+        this.virtualAttackDown = true;
+        this.lmbDown = true;
+        this.lmbHoldTime = 0;
+        this.lmbHeavyFired = false;
+      }
+    } else if (this.virtualAttackDown) {
+      if (this.lmbDown && !this.lmbHeavyFired && this.canLockPointer()) {
+        if (this.lmbHoldTime >= HEAVY_CHARGE_THRESHOLD) {
+          this.heavyAttackRequested = true;
+        } else {
+          this.lightAttackRequested = true;
+        }
+      }
+      this.virtualAttackDown = false;
+      this.lmbDown = false;
+      this.lmbHoldTime = 0;
+      this.lmbHeavyFired = false;
+    }
+  }
+
+  setVirtualBlockHeld(held: boolean): void {
+    if (held) {
+      if (!this.rmbBlocking) this.rmbJustPressed = true;
+      this.virtualBlockDown = true;
+      this.rmbBlocking = true;
+      this.virtualAttackDown = false;
+      this.lmbDown = false;
+      this.lmbHoldTime = 0;
+      this.lmbHeavyFired = false;
+    } else if (this.virtualBlockDown) {
+      this.virtualBlockDown = false;
+      this.rmbBlocking = false;
+    }
+  }
+
+  triggerVirtualDodge(): void {
+    this.virtualDodgeRequested = true;
+  }
+
+  consumeVirtualDodge(): boolean {
+    const v = this.virtualDodgeRequested;
+    this.virtualDodgeRequested = false;
+    return v;
+  }
+
+  triggerVirtualJump(): void {
+    this.virtualJumpRequested = true;
+  }
+
+  consumeVirtualJump(): boolean {
+    const v = this.virtualJumpRequested;
+    this.virtualJumpRequested = false;
+    return v;
+  }
+
+  triggerVirtualLockOn(): void {
+    this.lockOnRequested = true;
+  }
+
+  setVirtualInteractHeld(held: boolean): void {
+    if (held && !this.virtualInteractDown) {
+      this.justPressed.add('KeyE');
+    }
+    this.virtualInteractDown = held;
+  }
+
+  isVirtualInteractHeld(): boolean {
+    return this.virtualInteractDown;
+  }
+
   clearHeld(): void {
     this.keys.clear();
     this.justPressed.clear();
@@ -356,6 +489,14 @@ class InputManager {
     this.lmbHeavyFired = false;
     this.rmbBlocking = false;
     this.rmbJustPressed = false;
+    this.virtualMoveX = 0;
+    this.virtualMoveZ = 0;
+    this.virtualSprint = false;
+    this.virtualAttackDown = false;
+    this.virtualBlockDown = false;
+    this.virtualInteractDown = false;
+    this.virtualDodgeRequested = false;
+    this.virtualJumpRequested = false;
     this.mmbDown = false;
     this.mmbDragDist = 0;
   }
@@ -554,11 +695,13 @@ class PlayerController {
       moveSpeedMult?: number;
       dodgeDistMult?: number;
       isAiming?: boolean;
+      mounted?: boolean;
+      mountDef?: MountDef | null;
       lockTargetPos?: THREE.Vector3 | null;
       onStartAttack: (kind: 'light' | 'heavy') => boolean;
       onStartDodge: (dirX: number, dirZ: number) => boolean;
     },
-  ): { isSprinting: boolean; isAttacking: boolean } {
+  ): { isSprinting: boolean; isAttacking: boolean; hSpeed: number } {
     const {
       allowMovement,
       allowJump,
@@ -571,6 +714,8 @@ class PlayerController {
       moveSpeedMult = 1,
       dodgeDistMult = 1,
       isAiming = false,
+      mounted = false,
+      mountDef = null,
       lockTargetPos,
       onStartAttack,
       onStartDodge,
@@ -599,7 +744,10 @@ class PlayerController {
         isIndoor ? 4.2 : 10.5,
       );
     }
-    const desiredDist = isAiming ? 3.55 : Math.min(this.targetCamDistance, isIndoor ? 3.8 : 10.5);
+    const mountDistBonus = mounted && !isIndoor ? 1.15 : 0;
+    const desiredDist = isAiming
+      ? 3.55
+      : Math.min(this.targetCamDistance + mountDistBonus, isIndoor ? 3.8 : 11.6);
     this.camDistance = lerp(this.camDistance, desiredDist, 1 - Math.exp(-10 * realDt));
 
     let mf = 0;
@@ -609,8 +757,11 @@ class PlayerController {
       if (input.isDown('KeyS') || input.isDown('ArrowDown')) mf--;
       if (input.isDown('KeyD') || input.isDown('ArrowRight')) mr++;
       if (input.isDown('KeyA') || input.isDown('ArrowLeft')) mr--;
+      mf += -input.virtualMoveZ;
+      mr += input.virtualMoveX;
     }
 
+    const inputMag = Math.min(1, Math.hypot(mf, mr));
     _moveDir.set(
       -Math.sin(this.camYaw) * mf + Math.cos(this.camYaw) * mr,
       0,
@@ -619,8 +770,9 @@ class PlayerController {
     const hasMove = _moveDir.lengthSq() > 0.001;
     if (hasMove) _moveDir.normalize();
 
-    // Dodge Roll input (Alt, C, Left Ctrl, or Double-Tap WASD) with 180ms buffer
+    // Dodge Roll input (Alt, C, Left Ctrl, Touch Dodge, or Double-Tap WASD) with 180ms buffer
     const dtap = allowMovement && !isIndoor ? input.consumeDoubleTapDodge() : null;
+    const touchDodge = allowMovement && !isIndoor ? input.consumeVirtualDodge() : false;
     if (
       allowMovement &&
       !isIndoor &&
@@ -628,6 +780,7 @@ class PlayerController {
         input.wasPressed('AltRight') ||
         input.wasPressed('KeyC') ||
         input.wasPressed('ControlLeft') ||
+        touchDodge ||
         dtap !== null)
     ) {
       this.dodgeBufferTimer = ATTACK_BUFFER_WINDOW;
@@ -687,7 +840,7 @@ class PlayerController {
       !isBlocking &&
       !isAiming &&
       !isCharging &&
-      (input.isDown('ShiftLeft') || input.isDown('ShiftRight')) &&
+      (input.isDown('ShiftLeft') || input.isDown('ShiftRight') || input.virtualSprint) &&
       hasMove &&
       canSprint;
 
@@ -710,31 +863,43 @@ class PlayerController {
       this.velocity.z = lerp(this.velocity.z, hasMove ? _moveDir.z * 2.4 * moveSpeedMult : 0, 1 - Math.exp(-9 * dt));
     } else {
       this.attackTargetYaw = null;
-      const baseSpeed = isBlocking || isCharging || isAiming ? 3.4 : isSprinting ? 11.4 : isIndoor ? 3.6 : 6.2;
-      const speed = isIndoor ? baseSpeed : baseSpeed * moveSpeedMult;
+      const isRiding = mounted && Boolean(mountDef) && !isIndoor;
+      const baseSpeed = isRiding && mountDef
+        ? computeMountedMoveSpeed(6.2, 11.4, isSprinting, mountDef.id)
+        : isBlocking || isCharging || isAiming
+          ? 3.4
+          : isSprinting
+            ? 11.4
+            : isIndoor
+              ? 3.6
+              : 6.2;
+      const analogScale = isSprinting ? 1 : Math.max(0.32, inputMag);
+      const speed = (isIndoor || isRiding ? baseSpeed : baseSpeed * moveSpeedMult) * analogScale;
+      const turnRate = isRiding ? 7.8 : 12;
+      const accelRate = isRiding ? 9.5 : 12;
       const camForwardYaw = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
       if (hasMove) {
-        this.velocity.x = lerp(this.velocity.x, _moveDir.x * speed, 1 - Math.exp(-12 * dt));
-        this.velocity.z = lerp(this.velocity.z, _moveDir.z * speed, 1 - Math.exp(-12 * dt));
-        if (lockTargetPos) {
+        this.velocity.x = lerp(this.velocity.x, _moveDir.x * speed, 1 - Math.exp(-accelRate * dt));
+        this.velocity.z = lerp(this.velocity.z, _moveDir.z * speed, 1 - Math.exp(-accelRate * dt));
+        if (lockTargetPos && !isRiding) {
           const toTargetYaw = Math.atan2(lockTargetPos.x - this.position.x, lockTargetPos.z - this.position.z);
           this.facingYaw = lerpAngle(this.facingYaw, toTargetYaw, 1 - Math.exp(-12 * dt));
-        } else if (isBlocking || isCharging || isAiming) {
+        } else if ((isBlocking || isCharging || isAiming) && !isRiding) {
           this.facingYaw = lerpAngle(this.facingYaw, camForwardYaw, 1 - Math.exp(-14 * dt));
         } else {
           this.facingYaw = lerpAngle(
             this.facingYaw,
             Math.atan2(_moveDir.x, _moveDir.z),
-            1 - Math.exp(-12 * dt),
+            1 - Math.exp(-turnRate * dt),
           );
         }
       } else {
-        this.velocity.x = lerp(this.velocity.x, 0, 1 - Math.exp(-14 * dt));
-        this.velocity.z = lerp(this.velocity.z, 0, 1 - Math.exp(-14 * dt));
-        if (lockTargetPos) {
+        this.velocity.x = lerp(this.velocity.x, 0, 1 - Math.exp(-(isRiding ? 10 : 14) * dt));
+        this.velocity.z = lerp(this.velocity.z, 0, 1 - Math.exp(-(isRiding ? 10 : 14) * dt));
+        if (lockTargetPos && !isRiding) {
           const toTargetYaw = Math.atan2(lockTargetPos.x - this.position.x, lockTargetPos.z - this.position.z);
           this.facingYaw = lerpAngle(this.facingYaw, toTargetYaw, 1 - Math.exp(-12 * dt));
-        } else if (isBlocking || isCharging || isAiming) {
+        } else if ((isBlocking || isCharging || isAiming) && !isRiding) {
           this.facingYaw = lerpAngle(this.facingYaw, camForwardYaw, 1 - Math.exp(-14 * dt));
         }
       }
@@ -747,19 +912,21 @@ class PlayerController {
       this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
     }
 
-    if (allowMovement && allowJump && !isDodging && input.wasPressed('Space')) {
+    const touchJump = allowMovement && allowJump && !isDodging ? input.consumeVirtualJump() : false;
+    if (allowMovement && allowJump && !isDodging && (input.wasPressed('Space') || touchJump)) {
       this.jumpBufferTimer = 0.13;
     } else {
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     }
 
     if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
-      this.velocity.y = 8.9;
+      this.velocity.y = 8.9 * (mounted && mountDef ? mountDef.jumpBoost : 1);
       this.isGrounded = false;
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
       this.character.triggerJumpSquash();
-      this.audio.playJump();
+      if (mounted && mountDef?.isWinged) this.audio.playWingFlap();
+      else this.audio.playJump();
     }
 
     if (input.wasReleased('Space') && this.velocity.y > 2.5) {
@@ -777,7 +944,8 @@ class PlayerController {
     if (this.position.y <= gY) {
       if (!wasGrounded && this.velocity.y < -4) {
         this.character.triggerLandSquash();
-        this.audio.playStep(true);
+        if (mounted && mountDef && !mountDef.isWinged) this.audio.playHoofbeat();
+        else this.audio.playStep(true);
       }
       this.position.y = gY;
       this.velocity.y = 0;
@@ -787,17 +955,32 @@ class PlayerController {
     }
 
     const hSpeed = Math.hypot(this.velocity.x, this.velocity.z);
-    if (this.isGrounded && !isDodging && hSpeed > 1.2) {
+    if (mounted && mountDef?.isWinged && (hSpeed > 1.2 || !this.isGrounded)) {
       this.stepTimer -= dt;
       if (this.stepTimer <= 0) {
-        this.audio.playStep(isSprinting);
-        this.stepTimer = isSprinting ? 0.27 : 0.42;
+        this.audio.playWingFlap();
+        this.stepTimer = isSprinting ? 0.34 : 0.48;
+      }
+    } else if (this.isGrounded && !isDodging && hSpeed > 1.2) {
+      this.stepTimer -= dt;
+      if (this.stepTimer <= 0) {
+        if (mounted && mountDef) {
+          this.audio.playHoofbeat();
+          this.stepTimer = isSprinting ? 0.23 : 0.34;
+        } else {
+          this.audio.playStep(isSprinting);
+          this.stepTimer = isSprinting ? 0.27 : 0.42;
+        }
       }
     } else {
       this.stepTimer = 0.1;
     }
 
-    this.character.root.position.copy(this.position);
+    const seatLift =
+      mounted && mountDef && !isIndoor
+        ? Math.max(0.32, mountDef.seatHeight - 0.72) + (mountDef.hovers ? mountDef.hoverHeight : 0)
+        : 0;
+    this.character.root.position.set(this.position.x, this.position.y + seatLift, this.position.z);
     this.character.root.rotation.y = this.facingYaw;
     this.character.setCombatVisuals({
       empowered: combatState.empoweredTimer > 0,
@@ -807,7 +990,7 @@ class PlayerController {
       blockFlash: combatState.blockFlashTimer,
       chargeProgress: combatState.chargeProgress,
     });
-    this.character.updateAnimation(dt, hSpeed, isSprinting, this.isGrounded);
+    this.character.updateAnimation(dt, hSpeed, isSprinting, this.isGrounded, mounted && !isIndoor);
     this.lastAnimState = isAttacking
       ? 'attack'
       : isDodging
@@ -826,7 +1009,7 @@ class PlayerController {
     const shakeX = (Math.random() * 2 - 1) * 0.28 * shake;
     const shakeY = (Math.random() * 2 - 1) * 0.22 * shake;
 
-    _lookTarget.set(this.position.x, this.position.y + 1.48, this.position.z);
+    _lookTarget.set(this.position.x, this.position.y + 1.48 + (mounted ? 0.42 : 0), this.position.z);
     if (lockTargetPos) {
       _lookTarget.x = lerp(_lookTarget.x, lockTargetPos.x, 0.16);
       _lookTarget.z = lerp(_lookTarget.z, lockTargetPos.z, 0.16);
@@ -857,7 +1040,7 @@ class PlayerController {
     );
     this.camera.lookAt(this.currentLookAt);
 
-    return { isSprinting, isAttacking: isAttacking || isDodging };
+    return { isSprinting, isAttacking: isAttacking || isDodging, hSpeed };
   }
 }
 
@@ -914,6 +1097,22 @@ export class GameEngine {
   private worldSwapped = false;
   private currentZone: ZoneDef = ZONES.village;
   private discoveredZones = new Set<ZoneId>(['village']);
+  private unlockedWaystones = new Set<ZoneId>(DEFAULT_UNLOCKED_WAYSTONES);
+  private unlockedMounts = new Set<MountId>([DEFAULT_MOUNT_ID]);
+  private unlockedPets = new Set<PetId>([DEFAULT_PET_ID]);
+  private equippedMountId: MountId = DEFAULT_MOUNT_ID;
+  private equippedPetId: PetId | null = DEFAULT_PET_ID;
+  private isMounted = false;
+  private activeMountRig: MountRig | null = null;
+  private mountTrailTimer = 0;
+  private activePetRig: PetRig | null = null;
+  private petPos = new THREE.Vector3(1.8, 0, 1.8);
+  private petYaw = 0;
+  private petTargetDrop: LootDrop | null = null;
+  private petSparkleTimer = 0;
+  private fastTravelState: { targetZoneId: ZoneId; timer: number; swapped: boolean } | null = null;
+  private phase5AnimElapsed = 0;
+
   private defeatedBosses = new Set<string>();
   private realmSeals = new Set<string>();
   private storyFlags: Record<string, boolean> = {};
@@ -954,6 +1153,12 @@ export class GameEngine {
   private resizeObserver: ResizeObserver;
   private onContextLost: (e: Event) => void;
   private onContextRestored: () => void;
+  private onFirstTouchUnlock: () => void;
+
+  private mobileSettings: MobileSettings;
+  private isMobileDevice: boolean;
+  private touchControlsActive: boolean;
+  private useBloom = false;
 
   constructor(container: HTMLElement, overlaysEl: HTMLElement, callbacks: EngineCallbacks) {
     this.container = container;
@@ -1012,6 +1217,28 @@ export class GameEngine {
     this.input = new InputManager(canvas);
     this.audio = new AudioManager();
 
+    // Detect mobile/touch device & load persisted Touch + Graphics preferences
+    const env = detectMobileEnvironment();
+    this.isMobileDevice = env.isMobileDevice;
+    this.mobileSettings = loadMobileSettings(
+      env.isMobileDevice,
+      typeof window !== 'undefined' ? window.localStorage : null,
+    );
+    this.touchControlsActive = resolveTouchControlsActive(
+      this.mobileSettings.touchMode,
+      env.isCoarsePointer,
+      initW,
+      initH,
+    );
+    this.input.allowPointerLock = !this.touchControlsActive;
+
+    // Cleanly unlock Web Audio on first tap (required on iOS Safari & Android Chrome)
+    this.onFirstTouchUnlock = () => {
+      this.audio.unlock();
+    };
+    window.addEventListener('touchstart', this.onFirstTouchUnlock, { passive: true });
+    window.addEventListener('pointerdown', this.onFirstTouchUnlock, { passive: true });
+
     this.character = new PlayerCharacter(this.textures);
     this.scene.add(this.character.root);
 
@@ -1055,6 +1282,7 @@ export class GameEngine {
     );
     this.dayNight.group.visible = true;
     this.scene.add(this.dayNight.group);
+    this.applyGraphicsPresetInternal(this.mobileSettings.graphicsQuality);
 
     this.questManager = new QuestManager(
       (tag, msg) => {
@@ -1080,6 +1308,7 @@ export class GameEngine {
         if (r.titleId && TITLE_DB[r.titleId]) {
           this.unlockTitle(r.titleId);
         }
+        this.checkPhase5Unlocks();
         this.syncCoalitionState();
         this.emitHUD(true);
       },
@@ -1100,14 +1329,16 @@ export class GameEngine {
         this.enemiesSlain++;
         if (this.lockedTargetId === enemy.id) this.lockedTargetId = null;
         this.stats.gainXP(enemy.xp);
-        this.stats.gold += enemy.gold;
+        const goldReward = Math.max(1, Math.round(enemy.gold * this.stats.petGoldMult));
+        this.stats.gold += goldReward;
 
         if (enemy.kind === 'dragon_boss' || enemy.bossId === 'boss_malakor') {
           this.defeatedBosses.add('boss_malakor');
           this.audio.playLevelUp();
           this.questManager.onBossDefeated();
           this.unlockTitle('title_hero_aethelgaard');
-          this.showToast('Dragon Slain', `+${enemy.xp} XP · +${enemy.gold}g`);
+          this.checkPhase5Unlocks();
+          this.showToast('Dragon Slain', `+${enemy.xp} XP · +${goldReward}g`);
           this.net.sendChat(`${this.net.playerName}'s party vanquished MALAKOR!`, true);
           this.saveGame(true);
           this.triggerVictory();
@@ -1148,6 +1379,7 @@ export class GameEngine {
             `${this.net.playerName} vanquished ${enemy.name} and lit a Realm Seal (${this.realmSeals.size}/6)!`,
             true,
           );
+          this.checkPhase5Unlocks();
           this.saveGame(true);
         } else {
           // Phase 2B hilarious side-quest kill trackers
@@ -1160,7 +1392,7 @@ export class GameEngine {
           }
           // Shadowclaw's Dramatic Rival counts any non-boss wild monster defeat
           this.questManager.incrementObjective('sq_dramatic_rival', 'slay_beasts_rival', 1);
-          this.showToast('Enemy Defeated', `+${enemy.xp} XP · +${enemy.gold}g`);
+          this.showToast('Enemy Defeated', `+${enemy.xp} XP · +${goldReward}g`);
         }
         this.emitHUD(true);
       },
@@ -1266,6 +1498,10 @@ export class GameEngine {
         }
 
         const taken = this.stats.takeDamage(rawDmg);
+        if (this.isMounted && (attacker?.isBoss || taken >= this.stats.maxHp * 0.18)) {
+          this.dismount(false);
+          this.showToast('Unseated!', 'Heavy impact knocked you from your mount!', 2.4);
+        }
         this.audio.playHurt();
         this.damageVignette = 1.0;
         const resistFactor = 1 - this.stats.classDef.staggerResist * 0.65;
@@ -1298,6 +1534,9 @@ export class GameEngine {
         this.emitHUD(true);
       },
     );
+
+    this.applyActivePetBonuses();
+    this.fantasyWorld.syncWaystones(this.unlockedWaystones);
 
     this.companions = new CompanionManager(
       this.fantasyWorld.group,
@@ -1394,6 +1633,19 @@ export class GameEngine {
       if (this.bloomPass) {
         this.bloomPass.resolution.set(Math.max(1, Math.floor(cw * 0.5)), Math.max(1, Math.floor(ch * 0.5)));
       }
+      const nextEnv = detectMobileEnvironment();
+      this.isMobileDevice = nextEnv.isMobileDevice;
+      const nextTouchActive = resolveTouchControlsActive(
+        this.mobileSettings.touchMode,
+        nextEnv.isCoarsePointer,
+        cw,
+        ch,
+      );
+      if (nextTouchActive !== this.touchControlsActive) {
+        this.touchControlsActive = nextTouchActive;
+        this.input.allowPointerLock = !nextTouchActive;
+        this.emitHUD(true);
+      }
     });
     this.resizeObserver.observe(this.container);
 
@@ -1424,6 +1676,8 @@ export class GameEngine {
         phase: this.phase,
         zone: this.currentZone.id,
         pos: { x: +this.player.position.x.toFixed(2), y: +this.player.position.y.toFixed(2), z: +this.player.position.z.toFixed(2) },
+        camYaw: +this.player.camYaw.toFixed(3),
+        camPitch: +this.player.camPitch.toFixed(3),
         discoveredZones: Array.from(this.discoveredZones),
         defeatedBosses: Array.from(this.defeatedBosses),
         realmSeals: Array.from(this.realmSeals),
@@ -1441,14 +1695,52 @@ export class GameEngine {
           companions: this.companions.getActiveIds(),
           downed: this.localDowned,
         },
+        settings: {
+          touchMode: this.mobileSettings.touchMode,
+          touchSensitivity: this.mobileSettings.touchSensitivity,
+          graphicsQuality: this.mobileSettings.graphicsQuality,
+          touchControlsActive: this.touchControlsActive,
+          isMobileDevice: this.isMobileDevice,
+          useBloom: this.useBloom,
+          cameraFar: this.camera.far,
+          shadowMapSize: this.dayNight.sunLight.shadow.mapSize.x,
+        },
         hp: Math.ceil(this.stats.hp),
         maxHp: this.stats.maxHp,
         level: this.stats.level,
+        gold: this.stats.gold,
+        lootDrops: this.combat.lootDrops.length,
+        unlockedWaystones: Array.from(this.unlockedWaystones),
+        fastTraveling: Boolean(this.fastTravelState),
+        mounts: {
+          mounted: this.isMounted,
+          equippedMountId: this.equippedMountId,
+          unlockedMounts: Array.from(this.unlockedMounts),
+        },
+        pets: {
+          equippedPetId: this.equippedPetId,
+          unlockedPets: Array.from(this.unlockedPets),
+          petPos: { x: +this.petPos.x.toFixed(2), y: +this.petPos.y.toFixed(2), z: +this.petPos.z.toFixed(2) },
+        },
       }),
       setActiveTitle: (titleId: string | null) => this.setActiveTitle(titleId),
+      setTouchMode: (mode: TouchControlsMode) => this.setTouchMode(mode),
+      setTouchSensitivity: (val: number) => this.setTouchSensitivity(val),
+      setGraphicsQuality: (q: GraphicsQuality) => this.setGraphicsQuality(q),
       recruitCompanion: (id: string) => this.recruitCompanion(id),
       dismissCompanion: (id: string) => this.dismissCompanion(id),
       warpToHost: () => this.warpToHost(),
+      toggleMount: () => this.toggleMount(),
+      equipMount: (id: MountId) => this.equipMount(id),
+      equipPet: (id: PetId | null) => this.equipPet(id),
+      attuneWaystone: (zoneId: ZoneId) => this.attuneWaystone(zoneId),
+      fastTravel: (zoneId: ZoneId) => this.fastTravelToWaystone(zoneId),
+      spawnTestLoot: () => {
+        const px = this.player.position.x + 5.2;
+        const pz = this.player.position.z + 2.4;
+        this.combat.spawnGoldOrb(px, pz, 50);
+        this.combat.spawnLootOrb(px - 1.4, pz + 1.6, 'health_potion');
+      },
       setBossPartyScale: (count: number) => {
         this.combat.setActivePartySize(count);
         this.emitHUD(true);
@@ -1605,6 +1897,14 @@ export class GameEngine {
     this.lockedTargetId = null;
     this.activeBoss = null;
     this.discoveredZones = new Set<ZoneId>(['village']);
+    this.unlockedWaystones = new Set<ZoneId>(DEFAULT_UNLOCKED_WAYSTONES);
+    this.unlockedMounts = new Set<MountId>([DEFAULT_MOUNT_ID]);
+    this.unlockedPets = new Set<PetId>([DEFAULT_PET_ID]);
+    this.equippedMountId = DEFAULT_MOUNT_ID;
+    this.equippedPetId = DEFAULT_PET_ID;
+    this.dismount(true);
+    this.fastTravelState = null;
+    this.applyActivePetBonuses();
     this.defeatedBosses.clear();
     this.realmSeals.clear();
     this.storyFlags = {};
@@ -1614,6 +1914,7 @@ export class GameEngine {
     this.storyBeatTimer = 0;
     this.fantasyWorld.setLitRealmSeals([]);
     this.fantasyWorld.setCoalitionVisible(false);
+    this.fantasyWorld.syncWaystones(this.unlockedWaystones);
     this.questManager.defineQuests();
     this.fantasyWorld.applyUsedPickups([]);
     this.combat.resetAll();
@@ -1643,6 +1944,19 @@ export class GameEngine {
       data.discoveredZones && data.discoveredZones.length > 0 ? data.discoveredZones : ['village'],
     );
     this.discoveredZones.add('village');
+    this.unlockedWaystones = new Set<ZoneId>(normalizeUnlockedWaystones(data.unlockedWaystones));
+    this.unlockedMounts = new Set<MountId>(normalizeUnlockedMounts(data.unlockedMounts));
+    this.unlockedPets = new Set<PetId>(normalizeUnlockedPets(data.unlockedPets));
+    const savedMount = normalizeMountId(data.equippedMountId);
+    this.equippedMountId = this.unlockedMounts.has(savedMount) ? savedMount : DEFAULT_MOUNT_ID;
+    if (data.equippedPetId === null) {
+      this.equippedPetId = null;
+    } else {
+      const savedPet = normalizePetId(data.equippedPetId);
+      this.equippedPetId = this.unlockedPets.has(savedPet) ? savedPet : DEFAULT_PET_ID;
+    }
+    this.dismount(true);
+    this.fastTravelState = null;
     this.defeatedBosses = new Set<string>(data.defeatedBosses || []);
     this.realmSeals = new Set<string>(data.realmSeals || []);
     this.storyFlags = { ...(data.storyFlags || {}) };
@@ -1651,6 +1965,10 @@ export class GameEngine {
       data.activeTitleId && this.unlockedTitles.has(data.activeTitleId) ? data.activeTitleId : null;
     this.combat.applyDefeatedBosses(Array.from(this.defeatedBosses));
     this.fantasyWorld.setLitRealmSeals(Array.from(this.realmSeals));
+    this.fantasyWorld.syncWaystones(this.unlockedWaystones);
+    this.applyActivePetBonuses();
+    this.rebuildActivePetRig();
+    this.checkPhase5Unlocks(true);
     this.syncCoalitionState();
     if (typeof data.timeHours === 'number') this.dayNight.timeHours = data.timeHours;
     if (typeof data.enemiesSlain === 'number') this.enemiesSlain = data.enemiesSlain;
@@ -1663,6 +1981,7 @@ export class GameEngine {
         data.pos.yaw || 0,
       );
       this.player.snapCamera();
+      this.petPos.set(this.player.position.x + 1.6, this.player.position.y + 0.4, this.player.position.z + 1.2);
     }
     this.currentZone = getZoneAt(this.player.position.x, this.player.position.z);
     this.discoveredZones.add(this.currentZone.id);
@@ -1694,6 +2013,11 @@ export class GameEngine {
       trackedQuestId: this.questManager.trackedQuestId,
       usedPickups: this.fantasyWorld.questPickups.filter((p) => p.used).map((p) => p.id),
       discoveredZones: Array.from(this.discoveredZones),
+      unlockedWaystones: Array.from(this.unlockedWaystones),
+      unlockedMounts: Array.from(this.unlockedMounts),
+      unlockedPets: Array.from(this.unlockedPets),
+      equippedMountId: this.equippedMountId,
+      equippedPetId: this.equippedPetId,
       defeatedBosses: Array.from(this.defeatedBosses),
       realmSeals: Array.from(this.realmSeals),
       storyFlags: { ...this.storyFlags },
@@ -1708,6 +2032,408 @@ export class GameEngine {
     }
     this.emitHUD(true);
     return ok;
+  }
+
+  // =========================================================================
+  // PHASE 5: WAYSTONES, MOUNTS & LOOT PETS
+  // =========================================================================
+  private applyActivePetBonuses(): void {
+    const bonuses = getPetPassiveBonuses(this.equippedPetId);
+    this.stats.setPetBonuses(bonuses);
+    this.combat.setBonusCritChance(bonuses.critChanceBonus);
+  }
+
+  private rebuildActivePetRig(): void {
+    if (this.activePetRig) {
+      this.fantasyWorld.group.remove(this.activePetRig.root);
+      this.activePetRig = null;
+    }
+    this.petTargetDrop = null;
+    if (!this.equippedPetId || !this.fantasyWorld.group.visible) return;
+    const rig = buildPetRig(this.equippedPetId, false);
+    const px = this.player.position.x + Math.cos(this.player.facingYaw) * 1.45;
+    const pz = this.player.position.z - Math.sin(this.player.facingYaw) * 1.45;
+    const py = getTerrainHeight(px, pz);
+    this.petPos.set(px, py, pz);
+    this.petYaw = this.player.facingYaw;
+    rig.root.position.set(px, py + rig.hoverHeight, pz);
+    this.fantasyWorld.group.add(rig.root);
+    this.activePetRig = rig;
+  }
+
+  toggleMount(): void {
+    if (this.phase !== 'FANTASY_PLAY' || this.activeModal !== 'none' || this.localDowned || this.fastTravelState) {
+      return;
+    }
+    if (this.isMounted) {
+      this.dismount(false);
+    } else {
+      this.summonMount();
+    }
+  }
+
+  private summonMount(): void {
+    const def = MOUNT_DEFS[this.equippedMountId];
+    if (!def || !this.fantasyWorld.group.visible) return;
+    if (this.activeMountRig) {
+      this.fantasyWorld.group.remove(this.activeMountRig.root);
+      this.activeMountRig = null;
+    }
+    const rig = buildMountRig(def.id, false);
+    rig.root.position.copy(this.player.position);
+    rig.root.rotation.y = this.player.facingYaw;
+    this.fantasyWorld.group.add(rig.root);
+    this.activeMountRig = rig;
+    this.isMounted = true;
+    this.isAiming = false;
+    this.combatAction = createCombatActionState();
+    this.audio.playMountSummon(def.isWinged);
+    this.particles.burst(
+      this.player.position.x,
+      this.player.position.y + 0.9,
+      this.player.position.z,
+      this.mobileSettings.graphicsQuality === 'mobile_lite' ? 10 : 20,
+      def.trailColor,
+      4.8,
+      1.05,
+      2.6,
+    );
+    this.showToast('Mount Summoned', `${def.name} ready — press [H] to dismount`, 2.4);
+    this.emitHUD(true);
+  }
+
+  private dismount(silent = false): void {
+    if (!this.isMounted && !this.activeMountRig) return;
+    const def = MOUNT_DEFS[this.equippedMountId];
+    if (this.activeMountRig) {
+      this.fantasyWorld.group.remove(this.activeMountRig.root);
+      this.activeMountRig = null;
+    }
+    this.isMounted = false;
+    this.character.root.position.copy(this.player.position);
+    if (!silent) {
+      this.audio.playUI();
+      this.particles.burst(
+        this.player.position.x,
+        this.player.position.y + 0.65,
+        this.player.position.z,
+        this.mobileSettings.graphicsQuality === 'mobile_lite' ? 6 : 12,
+        def?.trailColor ?? 0xd8c8a2,
+        3.2,
+        0.75,
+        2.5,
+      );
+    }
+    this.emitHUD(true);
+  }
+
+  equipMount(id: MountId): void {
+    const normalized = normalizeMountId(id);
+    if (!this.unlockedMounts.has(normalized)) {
+      this.showToast('Mount Locked', MOUNT_DEFS[normalized].unlockHint);
+      return;
+    }
+    this.equippedMountId = normalized;
+    const def = MOUNT_DEFS[normalized];
+    if (this.isMounted) {
+      if (this.activeMountRig) {
+        this.fantasyWorld.group.remove(this.activeMountRig.root);
+        this.activeMountRig = null;
+      }
+      const rig = buildMountRig(def.id, false);
+      rig.root.position.copy(this.player.position);
+      rig.root.rotation.y = this.player.facingYaw;
+      this.fantasyWorld.group.add(rig.root);
+      this.activeMountRig = rig;
+      this.audio.playMountSummon(def.isWinged);
+    } else {
+      this.audio.playUI();
+    }
+    this.showToast('Mount Equipped', `${def.name} · Press [H] to summon`, 2.6);
+    this.saveGame(true);
+    this.emitHUD(true);
+  }
+
+  equipPet(id: PetId | null): void {
+    if (id !== null) {
+      const normalized = normalizePetId(id);
+      if (!this.unlockedPets.has(normalized)) {
+        this.showToast('Pet Locked', PET_DEFS[normalized].unlockHint);
+        return;
+      }
+      this.equippedPetId = normalized;
+      this.applyActivePetBonuses();
+      this.rebuildActivePetRig();
+      this.audio.playPetSparkle();
+      const def = PET_DEFS[normalized];
+      this.showToast('Loot Pet Active', `${def.name} (${def.perkLabel})`, 2.8);
+    } else {
+      this.equippedPetId = null;
+      this.applyActivePetBonuses();
+      this.rebuildActivePetRig();
+      this.audio.playUI();
+      this.showToast('Loot Pet Stowed', 'You can re-equip a Loot Pet anytime in [I].', 2.2);
+    }
+    this.saveGame(true);
+    this.emitHUD(true);
+  }
+
+  attuneWaystone(zoneId: ZoneId): void {
+    const def = WAYSTONE_DEFS[zoneId];
+    if (!def) return;
+    if (this.unlockedWaystones.has(zoneId)) {
+      this.setModal('map');
+      return;
+    }
+    this.unlockedWaystones.add(zoneId);
+    this.discoveredZones.add(zoneId);
+    this.fantasyWorld.syncWaystones(this.unlockedWaystones, zoneId);
+    this.audio.playWaystoneAttune();
+    const gy = getTerrainHeight(def.x, def.z);
+    this.particles.burst(def.x, gy + 2.4, def.z, 34, def.runeColor, 6.2, 1.4, 1.6);
+    this.particles.burst(def.x, gy + 4.4, def.z, 22, 0xfff0aa, 5.2, 1.15, 0.9);
+    this.showToast('Waystone Attuned!', `${def.name} unlocked for Fast-Travel [M]`, 4.2);
+    this.showCaption(`${def.name} is now bound to your leyline map. Press [M] to fast-travel anytime.`, 4.5);
+    this.checkPhase5Unlocks();
+    this.saveGame(true);
+    this.emitHUD(true);
+  }
+
+  fastTravelToWaystone(zoneId: ZoneId): boolean {
+    const check = canFastTravelToWaystone({
+      targetZoneId: zoneId,
+      unlockedWaystones: this.unlockedWaystones,
+      inBossFight: Boolean(this.bossNear && this.activeBoss && !this.activeBoss.dead),
+      isDowned: this.localDowned,
+      fastTravelInProgress: Boolean(this.fastTravelState),
+    });
+    if (!check.allowed) {
+      this.audio.playUI();
+      this.showToast('Fast-Travel Blocked', check.reason || 'Cannot fast-travel right now.', 3.2);
+      return false;
+    }
+    const def = WAYSTONE_DEFS[zoneId];
+    if (!def) return false;
+    this.setModal('none');
+    this.audio.playFastTravel();
+    this.particles.burst(
+      this.player.position.x,
+      this.player.position.y + 1.3,
+      this.player.position.z,
+      26,
+      def.runeColor,
+      5.5,
+      1.15,
+      1.5,
+    );
+    this.fastTravelState = { targetZoneId: zoneId, timer: 0, swapped: false };
+    this.emitHUD(true);
+    return true;
+  }
+
+  private checkPhase5Unlocks(silent = false): void {
+    const qSnap = this.questManager.serialize();
+    const completedQuests = Object.values(qSnap)
+      .filter((q) => q.status === 'completed')
+      .map((q) => q.id);
+    const { newMounts, newPets } = evaluatePhase5Unlocks(
+      {
+        unlockedWaystones: this.unlockedWaystones,
+        defeatedBosses: this.defeatedBosses,
+        completedQuests,
+      },
+      this.unlockedMounts,
+      this.unlockedPets,
+    );
+    for (const mId of newMounts) {
+      this.unlockedMounts.add(mId);
+      if (!silent) {
+        this.audio.playQuest();
+        this.showToast('Mount Unlocked!', `${MOUNT_DEFS[mId].name} — Equip in [I] Mounts & Pets`, 4.2);
+      }
+    }
+    for (const pId of newPets) {
+      this.unlockedPets.add(pId);
+      if (!silent) {
+        this.audio.playQuest();
+        this.showToast('Loot Pet Unlocked!', `${PET_DEFS[pId].name} — Equip in [I] Mounts & Pets`, 4.2);
+      }
+    }
+  }
+
+  private collectLootDrop(drop: LootDrop, collectedByPet: boolean): void {
+    if (drop.goldAmount && drop.goldAmount > 0) {
+      const gained = Math.max(1, Math.round(drop.goldAmount * this.stats.petGoldMult));
+      this.stats.gold += gained;
+      this.combat.collectLoot(drop);
+      if (collectedByPet) this.audio.playPetSparkle();
+      else this.audio.playLoot();
+      this.spawnDamagePopup(
+        new THREE.Vector3(drop.pos.x, drop.pos.y + 1.2, drop.pos.z),
+        `+${gained}g`,
+        '#ffd966',
+      );
+      if (collectedByPet) {
+        const petName = this.equippedPetId ? PET_DEFS[this.equippedPetId].name : 'Loot Pet';
+        this.showToast(`${petName} Looted`, `+${gained} Gold`, 2.0);
+      } else {
+        this.showToast('Collected Gold', `+${gained} Gold`, 2.0);
+      }
+    } else {
+      this.stats.addItem(drop.itemId, 1);
+      this.combat.collectLoot(drop);
+      if (collectedByPet) this.audio.playPetSparkle();
+      else this.audio.playLoot();
+      this.spawnDamagePopup(
+        new THREE.Vector3(drop.pos.x, drop.pos.y + 1.2, drop.pos.z),
+        `+ ${drop.name}`,
+        '#7ef2b8',
+      );
+      if (collectedByPet) {
+        const petName = this.equippedPetId ? PET_DEFS[this.equippedPetId].name : 'Loot Pet';
+        this.showToast(`${petName} Collected`, drop.name, 2.3);
+      } else {
+        this.showToast('Looted', drop.name);
+      }
+    }
+    this.emitHUD(true);
+  }
+
+  private updateLocalMountAndPet(dt: number, hSpeed: number, isSprinting: boolean): void {
+    this.phase5AnimElapsed += dt;
+    const isLite = this.mobileSettings.graphicsQuality === 'mobile_lite';
+
+    // 1. Active Mount positioning, animation & trail particles
+    if (this.isMounted && this.activeMountRig) {
+      const def = MOUNT_DEFS[this.equippedMountId];
+      const maxRefSpeed = computeMountedMoveSpeed(6.2, 11.4, true, def.id);
+      const speedRatio = clamp(hSpeed / Math.max(1, maxRefSpeed), 0, 1.15);
+      const hoverLift = def.hovers ? def.hoverHeight : 0;
+      this.activeMountRig.root.position.set(
+        this.player.position.x,
+        this.player.position.y + hoverLift,
+        this.player.position.z,
+      );
+      this.activeMountRig.root.rotation.y = this.player.facingYaw;
+      this.activeMountRig.animate(this.phase5AnimElapsed, speedRatio, !this.player.isGrounded);
+
+      this.mountTrailTimer -= dt;
+      if (this.mountTrailTimer <= 0 && (hSpeed > 2.2 || def.hovers)) {
+        this.mountTrailTimer = isLite ? 0.24 : isSprinting ? 0.075 : 0.13;
+        const backX = this.player.position.x - Math.sin(this.player.facingYaw) * 1.1;
+        const backZ = this.player.position.z - Math.cos(this.player.facingYaw) * 1.1;
+        this.particles.burst(
+          backX,
+          this.player.position.y + (def.hovers ? 0.85 : 0.2),
+          backZ,
+          isLite ? 1 : isSprinting ? 3 : 2,
+          def.trailColor,
+          def.hovers ? 1.8 : 2.2,
+          0.55,
+          def.hovers ? 0.8 : 3.2,
+        );
+      }
+    }
+
+    // 2. Active Loot Pet follow & auto-loot zipping
+    if (this.equippedPetId && this.activePetRig && this.fantasyWorld.group.visible) {
+      const petDef = PET_DEFS[this.equippedPetId];
+      // Validate current target drop still exists & within generous leash
+      if (this.petTargetDrop && !this.combat.lootDrops.includes(this.petTargetDrop)) {
+        this.petTargetDrop = null;
+      }
+      if (!this.petTargetDrop && this.combat.lootDrops.length > 0 && !this.localDowned) {
+        let bestDrop: LootDrop | null = null;
+        let bestD = petDef.pickupRadius;
+        for (const d of this.combat.lootDrops) {
+          const dist = Math.hypot(d.pos.x - this.player.position.x, d.pos.z - this.player.position.z);
+          if (dist <= bestD) {
+            bestD = dist;
+            bestDrop = d;
+          }
+        }
+        this.petTargetDrop = bestDrop;
+      }
+
+      let isZipping = false;
+      if (this.petTargetDrop) {
+        isZipping = true;
+        const dx = this.petTargetDrop.pos.x - this.petPos.x;
+        const dz = this.petTargetDrop.pos.z - this.petPos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= 1.25) {
+          const collected = this.petTargetDrop;
+          this.petTargetDrop = null;
+          this.particles.burst(
+            collected.pos.x,
+            collected.pos.y + 0.85,
+            collected.pos.z,
+            isLite ? 6 : 14,
+            petDef.accentColor,
+            4.2,
+            0.9,
+            2.2,
+          );
+          this.collectLootDrop(collected, true);
+        } else {
+          const step = Math.min(dist, petDef.zipSpeed * dt);
+          this.petPos.x += (dx / dist) * step;
+          this.petPos.z += (dz / dist) * step;
+          this.petYaw = lerpAngle(this.petYaw, Math.atan2(dx, dz), 1 - Math.exp(-14 * dt));
+        }
+      } else {
+        // Orbit / heel gracefully beside the hero's right shoulder
+        const sideOffset = this.isMounted ? 2.05 : 1.55;
+        const backOffset = this.isMounted ? 0.9 : 0.75;
+        const targetX =
+          this.player.position.x +
+          Math.cos(this.player.facingYaw) * sideOffset -
+          Math.sin(this.player.facingYaw) * backOffset;
+        const targetZ =
+          this.player.position.z -
+          Math.sin(this.player.facingYaw) * sideOffset -
+          Math.cos(this.player.facingYaw) * backOffset;
+        const distToHome = Math.hypot(targetX - this.petPos.x, targetZ - this.petPos.z);
+        if (distToHome > 24) {
+          this.petPos.x = targetX;
+          this.petPos.z = targetZ;
+        } else {
+          const followRate = this.isMounted ? 8.5 : 6.2;
+          this.petPos.x = lerp(this.petPos.x, targetX, 1 - Math.exp(-followRate * dt));
+          this.petPos.z = lerp(this.petPos.z, targetZ, 1 - Math.exp(-followRate * dt));
+          if (distToHome > 0.35) {
+            this.petYaw = lerpAngle(
+              this.petYaw,
+              Math.atan2(targetX - this.petPos.x, targetZ - this.petPos.z),
+              1 - Math.exp(-9 * dt),
+            );
+          } else {
+            this.petYaw = lerpAngle(this.petYaw, this.player.facingYaw, 1 - Math.exp(-6 * dt));
+          }
+        }
+      }
+
+      const petGroundY = getTerrainHeight(this.petPos.x, this.petPos.z);
+      this.petPos.y = lerp(this.petPos.y, petGroundY, 1 - Math.exp(-12 * dt));
+      this.activePetRig.root.position.set(this.petPos.x, this.petPos.y + this.activePetRig.hoverHeight, this.petPos.z);
+      this.activePetRig.root.rotation.y = this.petYaw;
+      this.activePetRig.animate(this.phase5AnimElapsed, isZipping, dt);
+
+      this.petSparkleTimer -= dt;
+      if (this.petSparkleTimer <= 0 && !isLite && (isZipping || petDef.id === 'fairy_lantern' || petDef.id === 'ember_wyrm')) {
+        this.petSparkleTimer = isZipping ? 0.09 : 0.28;
+        this.particles.burst(
+          this.petPos.x,
+          this.petPos.y + this.activePetRig.hoverHeight + 0.35,
+          this.petPos.z,
+          1,
+          petDef.accentColor,
+          1.2,
+          0.45,
+          0.6,
+        );
+      }
+    }
   }
 
   setCoopMode(mode: CoopTransportMode): void {
@@ -1835,6 +2561,120 @@ export class GameEngine {
   toggleSFX(): void {
     this.audio.toggleSFX();
     this.audio.playUI();
+    this.emitHUD(true);
+  }
+
+  private applyGraphicsPresetInternal(quality: GraphicsQuality): void {
+    const preset = GRAPHICS_PRESETS[normalizeGraphicsQuality(quality)];
+    const dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, preset.maxDpr);
+    this.renderer.setPixelRatio(dpr);
+    const cw = this.container.clientWidth || window.innerWidth;
+    const ch = this.container.clientHeight || window.innerHeight;
+    this.renderer.setSize(cw, ch);
+    if (this.composer) {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(cw, ch);
+    }
+    this.camera.far = preset.cameraFar;
+    this.camera.updateProjectionMatrix();
+    this.useBloom = !this.isSoftwareGl && preset.bloomEnabled && Boolean(this.composer);
+    this.dayNight.applyGraphicsQuality(preset, this.isSoftwareGl);
+    this.fantasyWorld.applyGraphicsQuality(preset);
+  }
+
+  setTouchMode(mode: TouchControlsMode): void {
+    const normalized = normalizeTouchMode(mode);
+    this.mobileSettings = { ...this.mobileSettings, touchMode: normalized };
+    saveMobileSettings(this.mobileSettings, typeof window !== 'undefined' ? window.localStorage : null);
+    const cw = this.container.clientWidth || window.innerWidth;
+    const ch = this.container.clientHeight || window.innerHeight;
+    const isCoarse = window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
+    this.touchControlsActive = resolveTouchControlsActive(normalized, isCoarse, cw, ch);
+    this.input.allowPointerLock = !this.touchControlsActive;
+    if (this.touchControlsActive && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    this.audio.playUI();
+    this.emitHUD(true);
+  }
+
+  setTouchSensitivity(value: number): void {
+    const clamped = clampTouchSensitivity(value);
+    this.mobileSettings = { ...this.mobileSettings, touchSensitivity: clamped };
+    saveMobileSettings(this.mobileSettings, typeof window !== 'undefined' ? window.localStorage : null);
+    this.emitHUD(true);
+  }
+
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    const normalized = normalizeGraphicsQuality(quality);
+    this.mobileSettings = { ...this.mobileSettings, graphicsQuality: normalized };
+    saveMobileSettings(this.mobileSettings, typeof window !== 'undefined' ? window.localStorage : null);
+    this.applyGraphicsPresetInternal(normalized);
+    this.audio.playUI();
+    const label = GRAPHICS_PRESETS[normalized].label;
+    this.showToast('Graphics Preset', `${label} applied`);
+    this.emitHUD(true);
+  }
+
+  setVirtualMove(moveX: number, moveZ: number, sprinting: boolean): void {
+    this.input.setVirtualMove(moveX, moveZ, sprinting);
+  }
+
+  addTouchLook(dx: number, dy: number): void {
+    const scale = this.mobileSettings.touchSensitivity * 1.45;
+    this.input.addVirtualLook(dx * scale, dy * scale);
+  }
+
+  setTouchAttack(held: boolean): void {
+    this.audio.unlock();
+    this.input.setVirtualAttackHeld(held);
+  }
+
+  setTouchBlock(held: boolean): void {
+    this.audio.unlock();
+    this.input.setVirtualBlockHeld(held);
+  }
+
+  triggerTouchDodge(): void {
+    this.audio.unlock();
+    this.input.triggerVirtualDodge();
+  }
+
+  triggerTouchJump(): void {
+    this.audio.unlock();
+    this.input.triggerVirtualJump();
+  }
+
+  triggerTouchLockOn(): void {
+    this.audio.unlock();
+    this.input.triggerVirtualLockOn();
+  }
+
+  setTouchInteract(held: boolean): void {
+    this.audio.unlock();
+    this.input.setVirtualInteractHeld(held);
+  }
+
+  useQuickPotion(): void {
+    if (this.phase !== 'FANTASY_PLAY' || this.activeModal !== 'none' || this.localDowned) return;
+    this.audio.unlock();
+    const res = this.stats.useQuickPotion();
+    if (res) {
+      this.audio.playPotion();
+      this.particles.burst(
+        this.player.position.x,
+        this.player.position.y + 1.1,
+        this.player.position.z,
+        14,
+        0x58e08a,
+        3.2,
+        0.85,
+        3,
+      );
+      this.showToast('Potion', res);
+    } else {
+      this.showToast('No Potions', 'Defeat monsters to find Health Potions.');
+    }
     this.emitHUD(true);
   }
 
@@ -2108,6 +2948,9 @@ export class GameEngine {
     this.currentZone = ZONES.village;
     this.discoveredZones.add('village');
     this.fantasyWorld.setLitRealmSeals(Array.from(this.realmSeals));
+    this.fantasyWorld.syncWaystones(this.unlockedWaystones);
+    this.applyActivePetBonuses();
+    this.rebuildActivePetRig();
     this.locationName = ZONES.village.name;
     this.simpleObjective = null;
     this.skipHintVisible = false;
@@ -2115,7 +2958,7 @@ export class GameEngine {
     if (this.chatMessages.length === 0) {
       this.pushChat(
         'System',
-        'Welcome to Aethelgaard! [LMB/F] Combo · [Hold LMB/R] Heavy · [RMB] Guard · [Alt/C] Dodge · [V] Lock-On · [N] World Map',
+        'Welcome to Aethelgaard! [LMB/F] Combo · [Hold LMB/R] Heavy · [RMB] Guard · [H] Mount · [M] Fast-Travel Map · [O] Co-op',
         true,
       );
     }
@@ -2232,7 +3075,14 @@ export class GameEngine {
       const dist = Math.hypot(px - p.pos.x, pz - p.pos.z);
       if (dist <= p.radius && dist < bestD) {
         bestD = dist;
-        best = { type: 'prop', label: p.label, prop: p };
+        let label = p.label;
+        if (p.action === 'waystone' && p.zoneId) {
+          const ws = WAYSTONE_DEFS[p.zoneId];
+          label = this.unlockedWaystones.has(p.zoneId)
+            ? `Fast-Travel Map (${ws.name})`
+            : `Attune ${ws.name}`;
+        }
+        best = { type: 'prop', label, prop: p };
       }
     }
     return best;
@@ -2335,6 +3185,7 @@ export class GameEngine {
   }
 
   private enterLocalDownedState(src: string): void {
+    this.dismount(true);
     this.localDowned = true;
     this.localDownedTimer = DOWNED_DURATION_SEC;
     this.localReviveProgress = 0;
@@ -2406,6 +3257,9 @@ export class GameEngine {
       downed: this.localDowned,
       downedTimer: Math.ceil(this.localDownedTimer),
       reviveProgress: +this.localReviveProgress.toFixed(2),
+      mounted: this.isMounted,
+      mountId: this.isMounted ? this.equippedMountId : undefined,
+      petId: this.equippedPetId,
     };
   }
 
@@ -2414,6 +3268,8 @@ export class GameEngine {
       if (!players[uid]) {
         this.fantasyWorld.group.remove(rp.char.root);
         this.fantasyWorld.group.remove(rp.beacon);
+        if (rp.mountRig) this.fantasyWorld.group.remove(rp.mountRig.root);
+        if (rp.petRig) this.fantasyWorld.group.remove(rp.petRig.root);
         rp.nameEl.remove();
         this.remotePlayers.delete(uid);
       }
@@ -2447,6 +3303,12 @@ export class GameEngine {
           lastAnim: 'idle',
           highLod: true,
           data,
+          mountRig: null,
+          mountId: null,
+          petRig: null,
+          petId: null,
+          petPos: new THREE.Vector3((data.x || 0) + 1.5, data.y || 0, (data.z || 0) + 1.2),
+          petYaw: data.yaw || 0,
         };
         this.remotePlayers.set(uid, rp);
       }
@@ -2459,6 +3321,40 @@ export class GameEngine {
       rp.nameEl.textContent = `${downedPrefix}${data.isHost ? '★ ' : ''}${data.name} · Lv.${data.level || 1} ${clsShort}${titleSuffix}`;
       rp.nameEl.style.borderColor = data.downed ? 'rgba(255, 212, 92, 0.92)' : '';
       rp.char.applyEquipmentVisuals(ITEM_DB[data.weaponId], ITEM_DB[data.armorId], remoteClass);
+
+      // Sync lightweight remote 3D Mount mesh
+      const desiredMount: MountId | null = data.mounted && !data.downed ? normalizeMountId(data.mountId) : null;
+      if (desiredMount !== rp.mountId) {
+        if (rp.mountRig) {
+          this.fantasyWorld.group.remove(rp.mountRig.root);
+          rp.mountRig = null;
+        }
+        rp.mountId = desiredMount;
+        if (desiredMount) {
+          const mRig = buildMountRig(desiredMount, true);
+          mRig.root.position.copy(rp.pos);
+          mRig.root.rotation.y = rp.yaw;
+          this.fantasyWorld.group.add(mRig.root);
+          rp.mountRig = mRig;
+        }
+      }
+
+      // Sync lightweight remote 3D Loot Pet mesh
+      const desiredPet: PetId | null = data.petId ? normalizePetId(data.petId) : null;
+      if (desiredPet !== rp.petId) {
+        if (rp.petRig) {
+          this.fantasyWorld.group.remove(rp.petRig.root);
+          rp.petRig = null;
+        }
+        rp.petId = desiredPet;
+        if (desiredPet) {
+          const pRig = buildPetRig(desiredPet, true);
+          rp.petPos.set(rp.pos.x + 1.5, rp.pos.y, rp.pos.z + 1.1);
+          pRig.root.position.set(rp.petPos.x, rp.petPos.y + pRig.hoverHeight, rp.petPos.z);
+          this.fantasyWorld.group.add(pRig.root);
+          rp.petRig = pRig;
+        }
+      }
 
       const anim = data.anim || 'idle';
       if (anim !== rp.lastAnim) {
@@ -2481,9 +3377,44 @@ export class GameEngine {
         rp.pos.lerp(rp.targetPos, 1 - Math.exp(-14 * dt));
       }
       rp.yaw = lerpAngle(rp.yaw, rp.targetYaw, 1 - Math.exp(-14 * dt));
-      rp.char.root.position.copy(rp.pos);
+
+      const isMounted = Boolean(rp.mountRig && rp.mountId && !rp.data.downed);
+      const seatLift = isMounted && rp.mountRig
+        ? Math.max(0.32, rp.mountRig.seatHeight - 0.72) + (rp.mountRig.hovers ? rp.mountRig.hoverHeight : 0)
+        : 0;
+      rp.char.root.position.set(rp.pos.x, rp.pos.y + seatLift, rp.pos.z);
       rp.char.root.rotation.y = rp.yaw;
       rp.char.root.rotation.z = rp.data.downed ? 1.35 : 0;
+
+      const a = rp.data.anim || 'idle';
+      if (rp.mountRig) {
+        rp.mountRig.root.visible = this.fantasyWorld.group.visible;
+        const hoverLift = rp.mountRig.hovers ? rp.mountRig.hoverHeight : 0;
+        rp.mountRig.root.position.set(rp.pos.x, rp.pos.y + hoverLift, rp.pos.z);
+        rp.mountRig.root.rotation.y = rp.yaw;
+        rp.mountRig.animate(
+          this.phase5AnimElapsed,
+          a === 'sprint' ? 1 : a === 'walk' ? 0.55 : 0,
+          a === 'jump',
+        );
+      }
+
+      if (rp.petRig) {
+        rp.petRig.root.visible = this.fantasyWorld.group.visible;
+        const tx = rp.pos.x + Math.cos(rp.yaw) * 1.65 - Math.sin(rp.yaw) * 0.7;
+        const tz = rp.pos.z - Math.sin(rp.yaw) * 1.65 - Math.cos(rp.yaw) * 0.7;
+        if (Math.hypot(tx - rp.petPos.x, tz - rp.petPos.z) > 22) {
+          rp.petPos.set(tx, rp.pos.y, tz);
+        } else {
+          rp.petPos.x = lerp(rp.petPos.x, tx, 1 - Math.exp(-6 * dt));
+          rp.petPos.z = lerp(rp.petPos.z, tz, 1 - Math.exp(-6 * dt));
+          rp.petPos.y = lerp(rp.petPos.y, getTerrainHeight(rp.petPos.x, rp.petPos.z), 1 - Math.exp(-10 * dt));
+        }
+        rp.petYaw = lerpAngle(rp.petYaw, rp.yaw, 1 - Math.exp(-7 * dt));
+        rp.petRig.root.position.set(rp.petPos.x, rp.petPos.y + rp.petRig.hoverHeight, rp.petPos.z);
+        rp.petRig.root.rotation.y = rp.petYaw;
+        rp.petRig.animate(this.phase5AnimElapsed, false, dt);
+      }
 
       // Golden downed beacon
       rp.beacon.visible = Boolean(rp.data.downed) && this.fantasyWorld.group.visible;
@@ -2504,14 +3435,14 @@ export class GameEngine {
         });
       }
 
-      const a = rp.data.anim || 'idle';
       rp.char.updateAnimation(
         dt,
         a === 'sprint' ? 10 : a === 'walk' ? 5 : 0,
         a === 'sprint',
         a !== 'jump',
+        isMounted,
       );
-      _projVec.set(rp.pos.x, rp.pos.y + 2.4, rp.pos.z).project(this.camera);
+      _projVec.set(rp.pos.x, rp.pos.y + 2.4 + seatLift * 0.7, rp.pos.z).project(this.camera);
       const inFront = _projVec.z >= -1 && _projVec.z <= 1 && this.fantasyWorld.group.visible && distSq < 70 * 70;
       rp.nameEl.style.display = inFront ? 'block' : 'none';
       if (inFront) {
@@ -2618,11 +3549,21 @@ export class GameEngine {
       world: {
         currentZoneId: this.currentZone.id,
         discoveredZones: Array.from(this.discoveredZones),
+        unlockedWaystones: Array.from(this.unlockedWaystones),
         defeatedBosses: Array.from(this.defeatedBosses),
         realmSeals: Array.from(this.realmSeals),
         playerX: +this.player.position.x.toFixed(1),
         playerZ: +this.player.position.z.toFixed(1),
         playerYaw: +this.player.facingYaw.toFixed(2),
+      },
+      mounts: {
+        mounted: this.isMounted,
+        equippedMountId: this.equippedMountId,
+        unlockedMounts: Array.from(this.unlockedMounts),
+      },
+      pets: {
+        equippedPetId: this.equippedPetId,
+        unlockedPets: Array.from(this.unlockedPets),
       },
       party: {
         connected: this.net.connected,
@@ -2684,6 +3625,13 @@ export class GameEngine {
         empoweredTimer: this.combatAction.empoweredTimer,
         lockTarget,
       },
+      settings: {
+        touchMode: this.mobileSettings.touchMode,
+        touchSensitivity: this.mobileSettings.touchSensitivity,
+        graphicsQuality: this.mobileSettings.graphicsQuality,
+        touchControlsActive: this.touchControlsActive,
+        isMobileDevice: this.isMobileDevice,
+      },
     };
 
     this.callbacks.onHudUpdate(snapshot);
@@ -2743,7 +3691,7 @@ export class GameEngine {
       this.phase !== 'DEFEAT' &&
       !(this.activeModal === 'class_select' && this.classSelectRequired)
     ) {
-      if (this.input.wasPressed('KeyH')) {
+      if (this.input.wasPressed('KeyG')) {
         this.controlsCollapsed = !this.controlsCollapsed;
         this.emitHUD(true);
       }
@@ -2884,37 +3832,78 @@ export class GameEngine {
     if (this.phase === 'FANTASY_PLAY') {
       this.playTimeSeconds += simDt;
 
+      // Active Waystone Fast-Travel Swirl (~1.2s smooth leyline warp)
+      if (this.fastTravelState) {
+        const ft = this.fastTravelState;
+        const ws = WAYSTONE_DEFS[ft.targetZoneId];
+        ft.timer += simDt;
+        if (ft.timer < 0.55) {
+          this.teleportOverlay = {
+            opacity: clamp(ft.timer / 0.52, 0, 1),
+            text: `Attuning Leyline to ${ws.name}...`,
+          };
+          this.particles.burst(
+            this.player.position.x + Math.cos(ft.timer * 14) * 1.1,
+            this.player.position.y + 0.8 + ft.timer * 1.4,
+            this.player.position.z + Math.sin(ft.timer * 14) * 1.1,
+            2,
+            ws.runeColor,
+            2.8,
+            0.55,
+            1.2,
+          );
+        } else if (!ft.swapped) {
+          ft.swapped = true;
+          const destY = getTerrainHeight(ws.arrivalX, ws.arrivalZ) + 0.08;
+          this.player.teleportTo(ws.arrivalX, destY, ws.arrivalZ, ws.arrivalYaw);
+          this.player.camYaw = ws.arrivalYaw + Math.PI;
+          this.player.snapCamera();
+          this.petPos.set(ws.arrivalX + 1.5, destY, ws.arrivalZ + 1.2);
+          this.petTargetDrop = null;
+          this.lockedTargetId = null;
+          const destZone = ZONES[ft.targetZoneId];
+          this.currentZone = destZone;
+          this.discoveredZones.add(destZone.id);
+          this.locationName = destZone.name;
+          this.particles.burst(ws.arrivalX, destY + 1.4, ws.arrivalZ, 28, ws.runeColor, 5.8, 1.1, 1.6);
+          this.teleportOverlay = { opacity: 1, text: `Arriving at ${destZone.name}` };
+        } else if (ft.timer < 1.2) {
+          const fade = 1 - (ft.timer - 0.55) / 0.65;
+          this.teleportOverlay = { opacity: clamp(fade, 0, 1), text: '' };
+        } else {
+          this.teleportOverlay = { opacity: 0, text: '' };
+          const destZone = ZONES[ft.targetZoneId];
+          this.fastTravelState = null;
+          this.showZoneBanner(destZone.name, destZone.subtitle, 3.2);
+          this.emitHUD(true);
+        }
+        this.updateLocalMountAndPet(simDt, 0, false);
+        this.dayNight.update(simDt, this.player.position, this.currentZone);
+        this.fantasyWorld.update(simDt, this.player.position, this.questManager, this.dayNight, this.currentZone);
+        this.particles.update(simDt);
+        this.updateWorldPopups(realDt);
+        this.input.endFrame();
+        this.emitHUD();
+        return;
+      }
+
       const classSelectLocked = this.activeModal === 'class_select' && this.classSelectRequired;
       if (!classSelectLocked) {
         if (this.input.wasPressed('KeyI')) {
           this.setModal(this.activeModal === 'inventory' ? 'none' : 'inventory');
         } else if (this.input.wasPressed('KeyJ')) {
           this.setModal(this.activeModal === 'questlog' ? 'none' : 'questlog');
-        } else if (this.input.wasPressed('KeyM')) {
-          this.setModal(this.activeModal === 'mp' ? 'none' : 'mp');
-        } else if (this.input.wasPressed('KeyN')) {
+        } else if (this.input.wasPressed('KeyM') || this.input.wasPressed('KeyN')) {
           this.setModal(this.activeModal === 'map' ? 'none' : 'map');
+        } else if (this.input.wasPressed('KeyO')) {
+          this.setModal(this.activeModal === 'mp' ? 'none' : 'mp');
+        } else if (this.input.wasPressed('KeyH') && this.activeModal === 'none' && !this.localDowned) {
+          this.toggleMount();
         } else if (this.input.wasPressed('KeyY') && this.activeModal === 'none') {
           this.dayNight.fastMode = !this.dayNight.fastMode;
           this.showToast('Time Scale', this.dayNight.fastMode ? '10x Fast Time' : 'Normal Time');
         } else if (this.input.wasPressed('KeyQ') && this.activeModal === 'none' && !this.localDowned) {
-          const res = this.stats.useQuickPotion();
-          if (res) {
-            this.audio.playPotion();
-            this.particles.burst(
-              this.player.position.x,
-              this.player.position.y + 1.1,
-              this.player.position.z,
-              14,
-              0x58e08a,
-              3.2,
-              0.85,
-              3,
-            );
-            this.showToast('Potion', res);
-          } else {
-            this.showToast('No Potions', 'Defeat monsters to find Health Potions.');
-          }
+          this.useQuickPotion();
         } else if (this.input.wasPressed('F5')) {
           this.saveGame(false);
         } else if (this.input.wasPressed('F9')) {
@@ -3064,7 +4053,8 @@ export class GameEngine {
         this.evaluateActiveSweep(activeSweep);
       }
 
-      const { isSprinting, isAttacking } = this.player.update(simDt, realDt, this.input, this.combatAction, {
+      const activeMountDef = this.isMounted ? MOUNT_DEFS[this.equippedMountId] : null;
+      const { isSprinting, isAttacking, hSpeed } = this.player.update(simDt, realDt, this.input, this.combatAction, {
         allowMovement: allowMove,
         allowJump: true,
         getGroundY: (x, z) => getTerrainHeight(x, z),
@@ -3075,8 +4065,13 @@ export class GameEngine {
         moveSpeedMult: classDef.moveSpeedMult,
         dodgeDistMult: classDef.dodgeDistMult,
         isAiming: this.isAiming,
+        mounted: this.isMounted,
+        mountDef: activeMountDef,
         lockTargetPos: lockedEnemy ? lockedEnemy.pos : null,
         onStartAttack: (kind) => {
+          if (this.isMounted) {
+            this.dismount(true);
+          }
           const res = tryStartAttack(
             this.combatAction,
             kind,
@@ -3234,6 +4229,9 @@ export class GameEngine {
           return true;
         },
         onStartDodge: (dirX, dirZ) => {
+          if (this.isMounted) {
+            this.dismount(true);
+          }
           const res = tryStartDodge(this.combatAction, dirX, dirZ, this.stats.stamina);
           if (!res.started) return false;
           this.stats.spendStamina(res.staminaSpent);
@@ -3254,7 +4252,9 @@ export class GameEngine {
         },
       });
 
-      this.stats.update(simDt, isSprinting, isAttacking);
+      const staminaDrainScale = activeMountDef ? activeMountDef.staminaDrainScale : 1;
+      this.stats.update(simDt, isSprinting, isAttacking, staminaDrainScale);
+      this.updateLocalMountAndPet(simDt, hSpeed, isSprinting);
 
       // Zone detection & zone transition banner
       const newZone = getZoneAt(this.player.position.x, this.player.position.z);
@@ -3291,8 +4291,10 @@ export class GameEngine {
       }
 
       if (downedTeammate) {
-        this.interactPrompt = `[Hold E] Revive ${downedTeammate.name}`;
-        if (this.input.isDown('KeyE')) {
+        this.interactPrompt = this.touchControlsActive
+          ? `Hold Revive · ${downedTeammate.name}`
+          : `[Hold E] Revive ${downedTeammate.name}`;
+        if (this.input.isDown('KeyE') || this.input.isVirtualInteractHeld()) {
           const prevProg =
             this.revivingTarget && this.revivingTarget.uid === downedTeammate.uid
               ? this.revivingTarget.progress
@@ -3331,10 +4333,7 @@ export class GameEngine {
         this.interactPrompt = nearest ? nearest.label : null;
         if (nearest && this.input.wasPressed('KeyE')) {
           if (nearest.type === 'loot') {
-            this.stats.addItem(nearest.drop.itemId, 1);
-            this.combat.collectLoot(nearest.drop);
-            this.audio.playLoot();
-            this.showToast('Looted', nearest.drop.name);
+            this.collectLootDrop(nearest.drop, false);
           } else if (nearest.type === 'npc') {
             this.openNPCDialogue(nearest.npc);
           } else if (nearest.type === 'pickup') {
@@ -3348,6 +4347,13 @@ export class GameEngine {
             this.particles.burst(qp.pos.x, qp.pos.y + 1.0, qp.pos.z, 16, qp.color, 4.2, 0.95, 3);
             this.audio.playLoot();
             this.questManager.incrementObjective(qp.questId, qp.objId, 1);
+          } else if (nearest.type === 'prop' && nearest.prop.action === 'waystone' && nearest.prop.zoneId) {
+            if (this.unlockedWaystones.has(nearest.prop.zoneId)) {
+              this.audio.playUI();
+              this.setModal('map');
+            } else {
+              this.attuneWaystone(nearest.prop.zoneId);
+            }
           } else if (nearest.type === 'prop' && nearest.prop.action === 'class_shrine') {
             this.audio.playUI();
             this.openClassSelect(false);
@@ -3462,7 +4468,7 @@ export class GameEngine {
     const dt = Math.max(0.001, (now - this.lastTickTime) / 1000);
     this.lastTickTime = now;
     this.update(dt);
-    if (this.composer && !this.isSoftwareGl) {
+    if (this.useBloom && this.composer && !this.isSoftwareGl) {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
@@ -3504,6 +4510,8 @@ export class GameEngine {
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('webglcontextlost', this.onContextLost);
     canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
+    window.removeEventListener('touchstart', this.onFirstTouchUnlock);
+    window.removeEventListener('pointerdown', this.onFirstTouchUnlock);
     delete (window as unknown as Record<string, unknown>).__aethelgaard;
     this.renderer.dispose();
     if (canvas.parentElement === this.container) {

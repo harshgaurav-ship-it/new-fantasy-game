@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Copy, Globe, Layers } from 'lucide-react';
 import { sanitizeRoomCode } from '../game/coopRules';
+import { GRAPHICS_PRESET_LIST, type GraphicsQuality } from '../game/mobileSettings';
 import type { CoopTransportMode, HUDSnapshot } from '../game/types';
 
 interface TitleScreenProps {
@@ -12,6 +13,7 @@ interface TitleScreenProps {
   onJoinRoom: (room: string, name: string, mode: CoopTransportMode) => Promise<string | null>;
   onToggleMusic: () => void;
   onToggleSFX: () => void;
+  onSetGraphicsQuality: (quality: GraphicsQuality) => void;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -23,6 +25,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onJoinRoom,
   onToggleMusic,
   onToggleSFX,
+  onSetGraphicsQuality,
 }) => {
   const [heroName, setHeroName] = useState(hud.party.playerName || 'Hero-101');
   const [roomCode, setRoomCode] = useState('AETHEL-1');
@@ -98,17 +101,19 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-between px-6 py-7 select-none"
+      data-testid="title-screen"
+      className="fixed inset-0 z-50 overflow-y-auto custom-scroll safe-area-pad select-none"
       style={{
         background:
           'radial-gradient(circle at 50% 34%, rgba(10, 15, 28, 0.14) 0%, rgba(8, 11, 20, 0.56) 68%, rgba(5, 7, 13, 0.86) 100%)',
       }}
     >
+      <div className="min-h-full flex flex-col items-center justify-between gap-4 px-3 sm:px-6 py-4 sm:py-7">
       {/* Top negative space with bespoke SVG Title Emblem Lockup */}
-      <div className="flex flex-col items-center mt-1 sm:mt-3">
+      <div className="flex flex-col items-center mt-0.5 sm:mt-2">
         <svg
           viewBox="0 0 700 136"
-          className="w-[min(660px,92vw)] h-auto drop-shadow-[0_6px_22px_rgba(0,0,0,0.85)]"
+          className="w-[min(640px,92vw)] h-auto drop-shadow-[0_6px_22px_rgba(0,0,0,0.85)]"
           role="img"
           aria-label="Realm of Aethelgaard"
         >
@@ -159,10 +164,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Main Command Deck */}
       <div
-        className="w-full max-w-[710px] rounded-xl border border-[#e5c16b]/35 p-6 shadow-[0_24px_64px_rgba(0,0,0,0.72)]"
+        className="w-full max-w-[720px] rounded-xl border border-[#e5c16b]/35 p-4 sm:p-6 shadow-[0_24px_64px_rgba(0,0,0,0.72)]"
         style={{ background: 'rgba(11, 15, 25, 0.92)' }}
       >
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:gap-6">
           {/* Singleplayer Column */}
           <div className="flex flex-col justify-between gap-3">
             <div className="flex flex-col gap-3">
@@ -336,36 +341,66 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </div>
         </div>
 
-        {/* Footer Strip inside Menu Card */}
-        <div className="mt-5 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs text-[#9cb2d6]">
-          <span>
+        {/* Footer Strip inside Menu Card: Graphics Preset & Audio */}
+        <div className="mt-5 pt-4 border-t border-white/10 flex flex-col gap-3 text-xs text-[#9cb2d6]">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Graphics Quality">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#e5c16b] mr-1">
+                Graphics:
+              </span>
+              {GRAPHICS_PRESET_LIST.map((preset) => {
+                const active = hud.settings.graphicsQuality === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-testid={`title-graphics-${preset.id}`}
+                    onClick={() => onSetGraphicsQuality(preset.id)}
+                    className={`min-h-[38px] px-2.5 py-1.5 rounded-md text-[11px] font-bold transition-colors cursor-pointer border whitespace-nowrap ${
+                      active
+                        ? 'bg-[#dfb152] text-[#141008] border-[#f6dc93]'
+                        : 'bg-[#161d2e] hover:bg-[#222d46] border-white/15 text-[#cbd7ec]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onToggleMusic}
+                className="min-h-[38px] px-3 py-1.5 rounded-md bg-[#161d2e] hover:bg-[#222d46] border border-[#e5c16b]/30 text-[#f3e6c4] font-semibold whitespace-nowrap cursor-pointer"
+              >
+                Music: {hud.audio.musicEnabled ? 'ON' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={onToggleSFX}
+                className="min-h-[38px] px-3 py-1.5 rounded-md bg-[#161d2e] hover:bg-[#222d46] border border-[#e5c16b]/30 text-[#f3e6c4] font-semibold whitespace-nowrap cursor-pointer"
+              >
+                SFX: {hud.audio.sfxEnabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          </div>
+
+          <span className="text-[11px] text-[#8fa5cb]">
             {mode === 'peerjs'
               ? 'Serverless WebRTC PeerJS · Host-Authoritative 2–10P Co-op'
               : 'Local Multi-Tab BroadcastChannel · Open 2–10 Tabs & Join Same Code'}
           </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onToggleMusic}
-              className="px-3 py-1.5 rounded-md bg-[#161d2e] hover:bg-[#222d46] border border-[#e5c16b]/30 text-[#f3e6c4] font-semibold whitespace-nowrap cursor-pointer"
-            >
-              Music: {hud.audio.musicEnabled ? 'ON' : 'OFF'}
-            </button>
-            <button
-              type="button"
-              onClick={onToggleSFX}
-              className="px-3 py-1.5 rounded-md bg-[#161d2e] hover:bg-[#222d46] border border-[#e5c16b]/30 text-[#f3e6c4] font-semibold whitespace-nowrap cursor-pointer"
-            >
-              SFX: {hud.audio.sfxEnabled ? 'ON' : 'OFF'}
-            </button>
-          </div>
         </div>
       </div>
 
       {/* Flat borderless bottom control hint */}
-      <p className="text-xs text-[#c7d4eb] tracking-wide world-label-shadow text-center">
-        WASD Move · Space Jump · LMB/F Combo · Hold LMB/R Heavy · RMB Guard · Alt/C Dodge · V Lock-On · E Interact/Revive · T/Enter Chat · N Map · Q Potion · F5 Save · P Pause
+      <p className="text-[11px] sm:text-xs text-[#c7d4eb] tracking-wide world-label-shadow text-center max-w-[94vw] pb-1">
+        {hud.settings.touchControlsActive
+          ? 'Left Thumb Joystick (Edge to Sprint) · Drag Screen to Look · Tap/Hold Attack · Guard · Dodge · Lock-On · Tap Quick Bar'
+          : 'WASD Move · Space Jump · LMB/F Combo · Hold LMB/R Heavy · RMB Guard · Alt/C Dodge · V Lock-On · E Interact/Revive · T/Enter Chat · N Map · Q Potion · F5 Save · P Pause'}
       </p>
+      </div>
     </div>
   );
 };

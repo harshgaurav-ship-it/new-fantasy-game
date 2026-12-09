@@ -13,7 +13,10 @@ import {
   ZONES,
 } from './worldData';
 import { NPCManager } from './entities';
+import { buildWaystoneVisual, type WaystoneVisual } from './mountsAndPets3d';
+import { DEFAULT_UNLOCKED_WAYSTONES, WAYSTONE_LIST } from './phase5Data';
 import type { ProceduralTextureBank } from './textures';
+import type { GraphicsPresetSpec } from './mobileSettings';
 import type { ZoneDef, ZoneId } from './types';
 import type { QuestManager } from './questManager';
 
@@ -26,7 +29,8 @@ export interface WorldInteractable {
   label: string;
   pos: THREE.Vector3;
   radius: number;
-  action?: 'heal' | 'class_shrine' | 'guild_board';
+  action?: 'heal' | 'class_shrine' | 'guild_board' | 'waystone';
+  zoneId?: ZoneId;
 }
 
 export interface QuestPickup {
@@ -577,6 +581,7 @@ export class DayNightCycle {
   private lightOffset = new THREE.Vector3();
   private zoneW = 0;
   private elapsed = 0;
+  private maxPointLights = 8;
 
   private readonly kf = [
     {
@@ -692,6 +697,29 @@ export class DayNightCycle {
     return formatTimeHours(this.timeHours, this.fastMode);
   }
 
+  applyGraphicsQuality(preset: GraphicsPresetSpec, isSoftwareGl: boolean): void {
+    this.maxPointLights = preset.maxPointLights;
+    this.sunLight.castShadow = !isSoftwareGl;
+    const frustumHalf = preset.id === 'mobile_lite' ? 24 : preset.id === 'medium' ? 32 : 38;
+    this.sunLight.shadow.camera.left = -frustumHalf;
+    this.sunLight.shadow.camera.right = frustumHalf;
+    this.sunLight.shadow.camera.top = frustumHalf;
+    this.sunLight.shadow.camera.bottom = -frustumHalf;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+
+    if (!isSoftwareGl) {
+      const sz = preset.shadowMapSize;
+      if (this.sunLight.shadow.mapSize.x !== sz || this.sunLight.shadow.mapSize.y !== sz) {
+        this.sunLight.shadow.mapSize.set(sz, sz);
+        if (this.sunLight.shadow.map) {
+          this.sunLight.shadow.map.dispose();
+          this.sunLight.shadow.map = null;
+        }
+        this.sunLight.shadow.needsUpdate = true;
+      }
+    }
+  }
+
   update(dt: number, pPos: THREE.Vector3, zone?: ZoneDef): void {
     this.elapsed += dt;
     this.timeHours = (this.timeHours + (dt * 24 * (this.fastMode ? 10 : 1)) / 260) % 24;
@@ -798,7 +826,9 @@ export class DayNightCycle {
     for (const m of this.nightGlowMats) {
       m.emissiveIntensity = lerp(0.45, 1.85, nightFactor);
     }
-    for (const l of this.lanternLights) {
+    for (let i = 0; i < this.lanternLights.length; i++) {
+      const l = this.lanternLights[i];
+      l.visible = i < this.maxPointLights;
       l.intensity = lerp(0.65, 2.5, nightFactor);
     }
   }
@@ -815,6 +845,7 @@ export class FantasyWorld {
   readonly nightGlowMats: THREE.MeshStandardMaterial[] = [];
   readonly lanternLights: THREE.PointLight[] = [];
   readonly npcManager: NPCManager;
+  readonly waystones: Partial<Record<ZoneId, WaystoneVisual>> = {};
 
   private textures: ProceduralTextureBank;
   private zoneGroups: Record<ZoneId, THREE.Group>;
@@ -824,6 +855,9 @@ export class FantasyWorld {
     baseIntensity: number;
     maxDist: number;
   }> = [];
+  private propCullScale = 1.0;
+  private maxPointLights = 8;
+  private mobileLiteMode = false;
   private sealPedestals: Record<
     string,
     {
@@ -875,7 +909,43 @@ export class FantasyWorld {
     this.buildEnvironmentDressing();
     this.buildAmbientMotes();
     this.buildPickups();
+    this.buildWaystones();
     this.npcManager = new NPCManager(this.group, (x, z, r) => this.addCol(x, z, r), textures);
+  }
+
+  private buildWaystones(): void {
+    const defaultSet = new Set<ZoneId>(DEFAULT_UNLOCKED_WAYSTONES);
+    for (const def of WAYSTONE_LIST) {
+      const y = getTerrainHeight(def.x, def.z);
+      const unlocked = defaultSet.has(def.zoneId);
+      const vis = buildWaystoneVisual(def, y, unlocked);
+      this.zoneGroups[def.zoneId].add(vis.group);
+      this.waystones[def.zoneId] = vis;
+      this.addCol(def.x, def.z, 1.45);
+      this.interactables.push({
+        id: `waystone_${def.zoneId}`,
+        label: unlocked ? `Fast-Travel · ${def.name}` : `Attune ${def.name}`,
+        pos: new THREE.Vector3(def.x, y, def.z),
+        radius: 4.3,
+        action: 'waystone',
+        zoneId: def.zoneId,
+      });
+    }
+  }
+
+  syncWaystones(unlockedZones: Iterable<ZoneId>, flashZone?: ZoneId): void {
+    const set = new Set<ZoneId>(unlockedZones);
+    for (const def of WAYSTONE_LIST) {
+      const vis = this.waystones[def.zoneId];
+      const unlocked = set.has(def.zoneId);
+      if (vis) {
+        vis.setUnlocked(unlocked, flashZone === def.zoneId);
+      }
+      const inter = this.interactables.find((x) => x.id === `waystone_${def.zoneId}`);
+      if (inter) {
+        inter.label = unlocked ? `Fast-Travel · ${def.name}` : `Attune ${def.name}`;
+      }
+    }
   }
 
   private addCol(x: number, z: number, r: number): void {
@@ -3208,6 +3278,18 @@ export class FantasyWorld {
     }
   }
 
+  applyGraphicsQuality(preset: GraphicsPresetSpec): void {
+    this.mobileLiteMode = preset.id === 'mobile_lite';
+    this.propCullScale = preset.id === 'mobile_lite' ? 0.56 : preset.id === 'medium' ? 0.78 : 1.0;
+    this.maxPointLights = preset.maxPointLights;
+    if (this.ambientMotes) {
+      this.ambientMotes.visible = !this.mobileLiteMode;
+    }
+    if (this.fairyFireflies) {
+      this.fairyFireflies.visible = !this.mobileLiteMode;
+    }
+  }
+
   update(
     dt: number,
     pPos: THREE.Vector3,
@@ -3218,18 +3300,26 @@ export class FantasyWorld {
     this.animTime += dt;
     this.windUniform.value = this.animTime;
 
-    // Distance-based visibility culling for all 8 zone prop groups (preserves 60 FPS across huge world)
+    // Distance-based visibility culling for all 8 zone prop groups (tightened in Medium / Mobile Lite)
     for (const zId of Object.keys(this.zoneGroups) as ZoneId[]) {
       const zCenter = ZONES[zId].center;
       const dist = Math.hypot(pPos.x - zCenter.x, pPos.z - zCenter.z);
-      const maxVis = zId === 'dragon' ? 195 : zId === 'village' ? 175 : 165;
-      this.zoneGroups[zId].visible = dist < maxVis;
+      const baseMaxVis = zId === 'dragon' ? 195 : zId === 'village' ? 175 : 165;
+      const maxVis = Math.max(92, baseMaxVis * this.propCullScale);
+      this.zoneGroups[zId].visible = zone?.id === zId || dist < maxVis;
     }
 
-    // Distance-based PointLight culling
+    // Distance-based PointLight culling with per-preset active light budget
+    let activeLights = 0;
+    const lightDistScale = this.mobileLiteMode ? 0.65 : this.propCullScale;
     for (const cl of this.culledLights) {
       const d = pPos.distanceTo(cl.worldPos);
-      cl.light.visible = d < cl.maxDist;
+      if (d < cl.maxDist * lightDistScale && activeLights < this.maxPointLights) {
+        cl.light.visible = true;
+        activeLights++;
+      } else {
+        cl.light.visible = false;
+      }
     }
 
     this.plazaRuneMat.emissiveIntensity = 0.95 + Math.sin(this.animTime * 2.4) * 0.3;
@@ -3251,6 +3341,14 @@ export class FantasyWorld {
           ped.crystal.rotation.y += dt * 1.6;
           ped.crystal.position.y = ped.baseY + Math.sin(this.animTime * 2.8 + ped.sealColor) * 0.16;
         }
+      }
+    }
+
+    // Animate visible Rune Waystones
+    for (const def of WAYSTONE_LIST) {
+      const ws = this.waystones[def.zoneId];
+      if (ws && this.zoneGroups[def.zoneId].visible) {
+        ws.update(dt, this.animTime);
       }
     }
 

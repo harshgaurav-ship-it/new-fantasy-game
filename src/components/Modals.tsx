@@ -12,8 +12,23 @@ import {
 } from '../game/worldData';
 import { getClassDef } from '../game/classes';
 import { COMPANION_ROSTER, sanitizeRoomCode } from '../game/coopRules';
+import {
+  GRAPHICS_PRESET_LIST,
+  GRAPHICS_PRESETS,
+  type GraphicsQuality,
+  type TouchControlsMode,
+} from '../game/mobileSettings';
+import {
+  MOUNT_DEFS,
+  MOUNT_LIST,
+  PET_DEFS,
+  PET_LIST,
+  WAYSTONE_DEFS,
+  type MountId,
+  type PetId,
+} from '../game/phase5Data';
 import type { ActiveModal } from '../game/engine';
-import type { CoopTransportMode, DialogueState, HUDSnapshot } from '../game/types';
+import type { CoopTransportMode, DialogueState, HUDSnapshot, ZoneId } from '../game/types';
 
 interface ModalsProps {
   hud: HUDSnapshot;
@@ -23,6 +38,10 @@ interface ModalsProps {
   onTrackQuest: (questId: string) => void;
   onSelectTitle: (titleId: string | null) => void;
   onUseItem: (itemId: string) => void;
+  onFastTravel: (zoneId: ZoneId) => void;
+  onToggleMount: () => void;
+  onEquipMount: (mountId: MountId) => void;
+  onEquipPet: (petId: PetId | null) => void;
   onSetCoopMode: (mode: CoopTransportMode) => void;
   onHostRoom: (room: string, name: string, mode: CoopTransportMode) => Promise<string | null>;
   onJoinRoom: (room: string, name: string, mode: CoopTransportMode) => Promise<string | null>;
@@ -38,6 +57,9 @@ interface ModalsProps {
   onOpenMap: () => void;
   onToggleMusic: () => void;
   onToggleSFX: () => void;
+  onSetTouchMode: (mode: TouchControlsMode) => void;
+  onSetTouchSensitivity: (val: number) => void;
+  onSetGraphicsQuality: (quality: GraphicsQuality) => void;
   onReturnTitle: () => void;
   onContinueVictory: () => void;
   onNewStory: () => void;
@@ -156,6 +178,10 @@ export const Modals: React.FC<ModalsProps> = ({
   onTrackQuest,
   onSelectTitle,
   onUseItem,
+  onFastTravel,
+  onToggleMount,
+  onEquipMount,
+  onEquipPet,
   onSetCoopMode,
   onHostRoom,
   onJoinRoom,
@@ -171,12 +197,16 @@ export const Modals: React.FC<ModalsProps> = ({
   onOpenMap,
   onToggleMusic,
   onToggleSFX,
+  onSetTouchMode,
+  onSetTouchSensitivity,
+  onSetGraphicsQuality,
   onReturnTitle,
   onContinueVictory,
   onNewStory,
   onRespawn,
 }) => {
   const [journalTab, setJournalTab] = useState<'main' | 'side' | 'titles'>('main');
+  const [inventoryTab, setInventoryTab] = useState<'gear' | 'mounts'>('gear');
   const [selectedQuestId, setSelectedQuestId] = useState<string>('main_summoning');
   const [mpName, setMpName] = useState<string>(hud.party.playerName || 'Hero-101');
   const [mpRoom, setMpRoom] = useState<string>(hud.party.roomCode || 'AETHEL-1');
@@ -305,14 +335,15 @@ export const Modals: React.FC<ModalsProps> = ({
   if (activeModal === 'dialogue' && dialogue) {
     return (
       <div
+        data-ui-interactive="true"
         data-testid="dialogue-modal"
-        className="fixed inset-0 z-40 flex items-end justify-center p-5"
+        className="fixed inset-0 z-40 flex items-end justify-center p-2.5 sm:p-5 safe-area-pad"
         style={{
           background: 'linear-gradient(to top, rgba(4, 7, 14, 0.86) 0%, transparent 64%)',
         }}
       >
         <div
-          className="w-full max-w-[760px] rounded-xl border border-[#e5c16b]/55 p-5 shadow-[0_18px_48px_rgba(0,0,0,0.78)]"
+          className="w-full max-w-[760px] max-h-[90dvh] overflow-y-auto custom-scroll rounded-xl border border-[#e5c16b]/55 p-4 sm:p-5 shadow-[0_18px_48px_rgba(0,0,0,0.78)]"
           style={{ background: 'rgba(13, 17, 29, 0.97)' }}
         >
           <div className="flex items-start gap-4 mb-3.5">
@@ -390,12 +421,13 @@ export const Modals: React.FC<ModalsProps> = ({
 
     return (
       <div
+        data-ui-interactive="true"
         data-testid="quest-journal-modal"
-        className="fixed inset-0 z-40 flex items-center justify-center p-5"
+        className="fixed inset-0 z-40 flex items-center justify-center p-2.5 sm:p-5 safe-area-pad"
         style={{ background: 'rgba(6, 9, 16, 0.8)' }}
       >
         <div
-          className="w-full max-w-[880px] max-h-[84vh] rounded-xl border border-[#e5c16b]/50 flex flex-col overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.78)]"
+          className="w-full max-w-[880px] max-h-[92dvh] rounded-xl border border-[#e5c16b]/50 flex flex-col overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.78)]"
           style={{ background: 'rgba(13, 17, 29, 0.98)' }}
         >
           <div className="px-5 py-3.5 border-b border-white/12 flex items-center justify-between gap-3 flex-wrap">
@@ -531,8 +563,8 @@ export const Modals: React.FC<ModalsProps> = ({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-[295px_1fr] min-h-[390px] overflow-hidden">
-              <div className="border-r border-white/10 p-3.5 overflow-y-auto custom-scroll flex flex-col gap-2">
+            <div className="grid grid-cols-1 md:grid-cols-[295px_1fr] flex-1 min-h-0 overflow-y-auto md:overflow-hidden custom-scroll">
+              <div className="border-b md:border-b-0 md:border-r border-white/10 p-3 sm:p-3.5 md:overflow-y-auto custom-scroll flex flex-col gap-2 max-h-[210px] md:max-h-none overflow-y-auto">
                 {currentList.map((q) => {
                   const zName = q.zoneId ? ZONES[q.zoneId]?.name : null;
                   const statusColor =
@@ -674,133 +706,340 @@ export const Modals: React.FC<ModalsProps> = ({
   }
 
   // =========================================================================
-  // INVENTORY & EQUIPMENT MODAL
+  // INVENTORY, EQUIPMENT, MOUNTS & LOOT PETS MODAL
   // =========================================================================
   if (activeModal === 'inventory') {
+    const activeMountDef = MOUNT_DEFS[hud.mounts.equippedMountId];
+    const activePetDef = hud.pets.equippedPetId ? PET_DEFS[hud.pets.equippedPetId] : null;
     return (
       <div
-        className="fixed inset-0 z-40 flex items-center justify-center p-5"
+        data-ui-interactive="true"
+        data-testid="inventory-modal"
+        className="fixed inset-0 z-40 flex items-center justify-center p-2.5 sm:p-5 safe-area-pad"
         style={{ background: 'rgba(6, 9, 16, 0.78)' }}
       >
         <div
-          className="w-full max-w-[840px] max-h-[82vh] rounded-xl border border-[#e5c16b]/45 flex flex-col overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
+          className="w-full max-w-[880px] max-h-[92dvh] rounded-xl border border-[#e5c16b]/45 flex flex-col overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
           style={{ background: 'rgba(13, 17, 29, 0.98)' }}
         >
-          <div className="px-5 py-3.5 border-b border-white/12 flex items-center justify-between">
-            <h3 className="font-display text-lg font-bold tracking-wider uppercase text-[#f0cf82]">
-              Inventory &amp; Equipment
-            </h3>
+          <div className="px-4 sm:px-5 py-3 border-b border-white/12 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-3 flex-wrap">
+              <h3 className="font-display text-base sm:text-lg font-bold tracking-wider uppercase text-[#f0cf82]">
+                Hero Satchel
+              </h3>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="inv-tab-gear"
+                  onClick={() => setInventoryTab('gear')}
+                  className={`min-h-[36px] px-3 py-1 rounded-md text-xs font-bold border transition-colors cursor-pointer ${
+                    inventoryTab === 'gear'
+                      ? 'bg-[#dfb152] border-[#f6dc93] text-[#141008]'
+                      : 'bg-white/6 border-white/15 text-[#d4e0f5] hover:bg-white/12'
+                  }`}
+                >
+                  Gear &amp; Bag
+                </button>
+                <button
+                  type="button"
+                  data-testid="inv-tab-mounts"
+                  onClick={() => setInventoryTab('mounts')}
+                  className={`min-h-[36px] px-3 py-1 rounded-md text-xs font-bold border transition-colors cursor-pointer ${
+                    inventoryTab === 'mounts'
+                      ? 'bg-[#dfb152] border-[#f6dc93] text-[#141008]'
+                      : 'bg-white/6 border-white/15 text-[#d4e0f5] hover:bg-white/12'
+                  }`}
+                >
+                  Mounts &amp; Pets ({hud.mounts.unlockedMounts.length + hud.pets.unlockedPets.length}/8)
+                </button>
+              </div>
+            </div>
             <button
               type="button"
               onClick={onCloseModal}
-              className="px-3 py-1 rounded-md border border-white/20 bg-white/8 hover:bg-white/15 text-xs text-[#e6ecf7] cursor-pointer"
+              className="min-h-[40px] px-3 py-1.5 rounded-md border border-white/20 bg-white/8 hover:bg-white/15 text-xs text-[#e6ecf7] cursor-pointer"
             >
               Close [I]
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-[260px_1fr] min-h-[360px] overflow-hidden">
-            <div className="border-r border-white/10 p-4 overflow-y-auto custom-scroll flex flex-col gap-3">
-              <div className="rounded-lg bg-white/4 border border-white/10 p-3 text-xs leading-7 font-mono-num">
-                <div className="flex justify-between">
-                  <span className="text-[#b5c4de]">Class</span>
-                  <span
-                    className="font-bold"
-                    style={{ color: getClassDef(hud.stats.playerClass).accentHex }}
-                  >
-                    {hud.stats.className}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#b5c4de]">Level</span>
-                  <span className="font-bold text-[#f0cf82]">{hud.stats.level}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#b5c4de]">XP</span>
-                  <span className="font-bold text-[#f0cf82]">
-                    {hud.stats.xp}/{hud.stats.xpToNext}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#b5c4de]">HP</span>
-                  <span className="font-bold text-[#f0cf82]">
-                    {hud.stats.hp}/{hud.stats.maxHp}
-                  </span>
-                </div>
-                {hud.stats.usesMana && (
+          {inventoryTab === 'gear' ? (
+            <div className="grid grid-cols-1 md:grid-cols-[260px_1fr] flex-1 min-h-0 overflow-y-auto md:overflow-hidden custom-scroll">
+              <div className="border-b md:border-b-0 md:border-r border-white/10 p-4 md:overflow-y-auto custom-scroll flex flex-col gap-3">
+                <div className="rounded-lg bg-white/4 border border-white/10 p-3 text-xs leading-7 font-mono-num">
                   <div className="flex justify-between">
-                    <span className="text-[#b5c4de]">Mana</span>
-                    <span className="font-bold text-[#78b8ff]">
-                      {hud.stats.mana}/{hud.stats.maxMana}
+                    <span className="text-[#b5c4de]">Class</span>
+                    <span
+                      className="font-bold"
+                      style={{ color: getClassDef(hud.stats.playerClass).accentHex }}
+                    >
+                      {hud.stats.className}
                     </span>
                   </div>
-                )}
-                <div className="flex justify-between">
-                  <span className="text-[#b5c4de]">Attack</span>
-                  <span className="font-bold text-[#f0cf82]">{hud.stats.attackPower}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#b5c4de]">Defense</span>
-                  <span className="font-bold text-[#f0cf82]">{hud.stats.defense}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#b5c4de]">Gold</span>
-                  <span className="font-bold text-[#f0cf82]">{hud.stats.gold}g</span>
-                </div>
-              </div>
-
-              <div className="rounded-lg bg-white/4 border border-white/10 p-3">
-                <div className="text-[10px] uppercase tracking-wider text-[#9fb2d4]">Equipped Weapon</div>
-                <div className="text-sm font-bold text-[#fff4d4] mt-0.5">{hud.stats.weaponName}</div>
-                <div className="text-xs text-[#7ee3a2] font-mono-num">+{hud.stats.weaponAtk} ATK</div>
-              </div>
-
-              <div className="rounded-lg bg-white/4 border border-white/10 p-3">
-                <div className="text-[10px] uppercase tracking-wider text-[#9fb2d4]">Equipped Armor</div>
-                <div className="text-sm font-bold text-[#fff4d4] mt-0.5">{hud.stats.armorName}</div>
-                <div className="text-xs text-[#7ee3a2] font-mono-num">
-                  +{hud.stats.armorDef} DEF · +{hud.stats.armorHpBonus} HP
-                </div>
-              </div>
-            </div>
-
-            <div className="p-4 overflow-y-auto custom-scroll grid grid-cols-1 sm:grid-cols-2 gap-3 content-start">
-              {hud.stats.inventory.map((entry) => {
-                const def = ITEM_DB[entry.itemId];
-                if (!def) return null;
-                const equipped = hud.stats.weaponId === def.id || hud.stats.armorId === def.id;
-                const hex = RARITY_HEX[def.rarity];
-                return (
-                  <div
-                    key={def.id}
-                    className="rounded-lg bg-white/5 p-3 flex flex-col justify-between gap-2.5 border"
-                    style={{ borderColor: `${hex}66` }}
-                  >
-                    <div>
-                      <div
-                        className="flex justify-between items-baseline text-sm font-bold"
-                        style={{ color: hex }}
-                      >
-                        <span>{def.name}</span>
-                        <span className="font-mono-num text-xs">x{entry.qty}</span>
-                      </div>
-                      <p className="text-xs text-[#c2cfe6] mt-1">{def.desc}</p>
-                    </div>
-                    {def.type !== 'trophy' && (
-                      <button
-                        type="button"
-                        disabled={equipped}
-                        onClick={() => onUseItem(def.id)}
-                        className="self-start px-3 py-1 rounded-md border border-[#e5c16b]/55 bg-[#e5c16b]/15 hover:bg-[#e5c16b]/28 text-xs font-semibold text-[#fff3d1] cursor-pointer disabled:opacity-45 disabled:cursor-default"
-                      >
-                        {equipped ? 'Equipped' : def.type === 'consumable' ? 'Use' : 'Equip'}
-                      </button>
-                    )}
+                  <div className="flex justify-between">
+                    <span className="text-[#b5c4de]">Level</span>
+                    <span className="font-bold text-[#f0cf82]">{hud.stats.level}</span>
                   </div>
-                );
-              })}
+                  <div className="flex justify-between">
+                    <span className="text-[#b5c4de]">XP</span>
+                    <span className="font-bold text-[#f0cf82]">
+                      {hud.stats.xp}/{hud.stats.xpToNext}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#b5c4de]">HP</span>
+                    <span className="font-bold text-[#f0cf82]">
+                      {hud.stats.hp}/{hud.stats.maxHp}
+                    </span>
+                  </div>
+                  {hud.stats.usesMana && (
+                    <div className="flex justify-between">
+                      <span className="text-[#b5c4de]">Mana</span>
+                      <span className="font-bold text-[#78b8ff]">
+                        {hud.stats.mana}/{hud.stats.maxMana}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span className="text-[#b5c4de]">Attack</span>
+                    <span className="font-bold text-[#f0cf82]">{hud.stats.attackPower}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#b5c4de]">Defense</span>
+                    <span className="font-bold text-[#f0cf82]">{hud.stats.defense}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#b5c4de]">Gold</span>
+                    <span className="font-bold text-[#f0cf82]">{hud.stats.gold}g</span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-white/4 border border-white/10 p-3">
+                  <div className="text-[10px] uppercase tracking-wider text-[#9fb2d4]">Equipped Weapon</div>
+                  <div className="text-sm font-bold text-[#fff4d4] mt-0.5">{hud.stats.weaponName}</div>
+                  <div className="text-xs text-[#7ee3a2] font-mono-num">+{hud.stats.weaponAtk} ATK</div>
+                </div>
+
+                <div className="rounded-lg bg-white/4 border border-white/10 p-3">
+                  <div className="text-[10px] uppercase tracking-wider text-[#9fb2d4]">Equipped Armor</div>
+                  <div className="text-sm font-bold text-[#fff4d4] mt-0.5">{hud.stats.armorName}</div>
+                  <div className="text-xs text-[#7ee3a2] font-mono-num">
+                    +{hud.stats.armorDef} DEF · +{hud.stats.armorHpBonus} HP
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 overflow-y-auto custom-scroll grid grid-cols-1 sm:grid-cols-2 gap-3 content-start">
+                {hud.stats.inventory.map((entry) => {
+                  const def = ITEM_DB[entry.itemId];
+                  if (!def) return null;
+                  const equipped = hud.stats.weaponId === def.id || hud.stats.armorId === def.id;
+                  const hex = RARITY_HEX[def.rarity];
+                  return (
+                    <div
+                      key={def.id}
+                      className="rounded-lg bg-white/5 p-3 flex flex-col justify-between gap-2.5 border"
+                      style={{ borderColor: `${hex}66` }}
+                    >
+                      <div>
+                        <div
+                          className="flex justify-between items-baseline text-sm font-bold"
+                          style={{ color: hex }}
+                        >
+                          <span>{def.name}</span>
+                          <span className="font-mono-num text-xs">x{entry.qty}</span>
+                        </div>
+                        <p className="text-xs text-[#c2cfe6] mt-1">{def.desc}</p>
+                      </div>
+                      {def.type !== 'trophy' && (
+                        <button
+                          type="button"
+                          disabled={equipped}
+                          onClick={() => onUseItem(def.id)}
+                          className="self-start px-3 py-1 rounded-md border border-[#e5c16b]/55 bg-[#e5c16b]/15 hover:bg-[#e5c16b]/28 text-xs font-semibold text-[#fff3d1] cursor-pointer disabled:opacity-45 disabled:cursor-default"
+                        >
+                          {equipped ? 'Equipped' : def.type === 'consumable' ? 'Use' : 'Equip'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div
+              data-testid="mounts-pets-panel"
+              className="flex-1 min-h-0 overflow-y-auto custom-scroll p-4 flex flex-col gap-5"
+            >
+              {/* Active Loadout Strip */}
+              <div className="rounded-lg bg-white/4 border border-[#e5c16b]/30 p-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-4 text-xs">
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#9fb2d4]">Active Mount [H]</div>
+                    <div className="font-bold text-sm" style={{ color: activeMountDef.accentHex }}>
+                      {activeMountDef.name}
+                      {hud.mounts.mounted ? ' · Riding' : ''}
+                    </div>
+                  </div>
+                  <div className="h-7 w-px bg-white/10 hidden sm:block" />
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#9fb2d4]">Active Loot Pet</div>
+                    <div className="font-bold text-sm" style={{ color: activePetDef?.accentHex ?? '#9fb2d4' }}>
+                      {activePetDef ? `${activePetDef.name} (${activePetDef.perkLabel})` : 'None Equipped'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="inv-toggle-mount-btn"
+                  onClick={() => {
+                    onCloseModal();
+                    onToggleMount();
+                  }}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-md bg-[#dfb152] hover:bg-[#ecc26a] text-[#141008] text-xs font-bold uppercase tracking-wider cursor-pointer"
+                >
+                  {hud.mounts.mounted ? 'Dismount [H]' : 'Summon Mount [H]'}
+                </button>
+              </div>
+
+              {/* Summonable 3D Mounts Section */}
+              <div>
+                <div className="flex items-baseline justify-between mb-2.5">
+                  <h4 className="font-display text-sm font-bold uppercase tracking-wider text-[#f0cf82]">
+                    Summonable 3D Mounts ({hud.mounts.unlockedMounts.length}/4)
+                  </h4>
+                  <span className="text-[11px] text-[#a5b7d6]">
+                    Press [H] anytime to ride · Attacking auto-dismounts instantly
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {MOUNT_LIST.map((m) => {
+                    const unlocked = hud.mounts.unlockedMounts.includes(m.id);
+                    const equipped = hud.mounts.equippedMountId === m.id;
+                    return (
+                      <div
+                        key={m.id}
+                        className={`rounded-lg p-3 border flex flex-col justify-between gap-2.5 ${
+                          equipped
+                            ? 'bg-[#e5c16b]/12 border-[#f0cf82]/75'
+                            : unlocked
+                              ? 'bg-white/5 border-white/15'
+                              : 'bg-white/3 border-white/8 opacity-72'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="inline-block w-3 h-3 rounded-full shrink-0 border border-white/30"
+                                style={{ background: m.accentHex }}
+                              />
+                              <span className="font-bold text-sm text-[#fff5dc] truncate">{m.name}</span>
+                            </div>
+                            <span className="font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/8 text-[#f0cf82] shrink-0">
+                              {Math.round(m.speedMult * 100)}% SPD
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[#9fb2d4] mt-0.5">{m.subtitle}</div>
+                          <p className="text-xs text-[#c7d5ec] mt-1.5 leading-relaxed">{m.desc}</p>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/8">
+                          {unlocked ? (
+                            <button
+                              type="button"
+                              data-testid={`equip-mount-${m.id}`}
+                              disabled={equipped}
+                              onClick={() => onEquipMount(m.id)}
+                              className="min-h-[34px] px-3 py-1 rounded-md border border-[#e5c16b]/55 bg-[#e5c16b]/16 hover:bg-[#e5c16b]/30 text-xs font-bold text-[#fff3d1] cursor-pointer disabled:opacity-50 disabled:cursor-default"
+                            >
+                              {equipped ? 'Equipped' : 'Equip Mount'}
+                            </button>
+                          ) : (
+                            <span className="flex items-center gap-1.5 text-[11px] text-[#a2b3d1]">
+                              <Lock className="w-3.5 h-3.5 text-[#f0cf82] shrink-0" />
+                              {m.unlockHint}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Loyal Isekai Loot Pets Section */}
+              <div>
+                <div className="flex items-baseline justify-between mb-2.5">
+                  <h4 className="font-display text-sm font-bold uppercase tracking-wider text-[#7ee8ff]">
+                    Auto-Collecting Loot Pets ({hud.pets.unlockedPets.length}/4)
+                  </h4>
+                  <span className="text-[11px] text-[#a5b7d6]">
+                    Zips to dropped gold, potions &amp; loot orbs automatically
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {PET_LIST.map((p) => {
+                    const unlocked = hud.pets.unlockedPets.includes(p.id);
+                    const equipped = hud.pets.equippedPetId === p.id;
+                    return (
+                      <div
+                        key={p.id}
+                        className={`rounded-lg p-3 border flex flex-col justify-between gap-2.5 ${
+                          equipped
+                            ? 'bg-[#56d4ff]/12 border-[#7ee8ff]/75'
+                            : unlocked
+                              ? 'bg-white/5 border-white/15'
+                              : 'bg-white/3 border-white/8 opacity-72'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="inline-block w-3 h-3 rounded-full shrink-0 border border-white/30"
+                                style={{ background: p.accentHex }}
+                              />
+                              <span className="font-bold text-sm text-[#eef7ff] truncate">{p.name}</span>
+                            </div>
+                            <span className="font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#56d4ff]/15 border border-[#7ee8ff]/40 text-[#9ceeff] shrink-0">
+                              {p.perkLabel}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[#9fb2d4] mt-0.5">
+                            {p.subtitle} · {p.pickupRadius}m Auto-Loot
+                          </div>
+                          <p className="text-xs text-[#c7d5ec] mt-1.5 leading-relaxed">{p.desc}</p>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/8">
+                          {unlocked ? (
+                            <button
+                              type="button"
+                              data-testid={`equip-pet-${p.id}`}
+                              onClick={() => onEquipPet(equipped ? null : p.id)}
+                              className={`min-h-[34px] px-3 py-1 rounded-md border text-xs font-bold cursor-pointer ${
+                                equipped
+                                  ? 'border-white/25 bg-white/10 hover:bg-white/18 text-[#dbe7fa]'
+                                  : 'border-[#7ee8ff]/60 bg-[#56d4ff]/16 hover:bg-[#56d4ff]/30 text-[#e0f8ff]'
+                              }`}
+                            >
+                              {equipped ? 'Stow Pet' : 'Equip Pet'}
+                            </button>
+                          ) : (
+                            <span className="flex items-center gap-1.5 text-[11px] text-[#a2b3d1]">
+                              <Lock className="w-3.5 h-3.5 text-[#7ee8ff] shrink-0" />
+                              {p.unlockHint}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -1179,7 +1418,7 @@ export const Modals: React.FC<ModalsProps> = ({
   }
 
   // =========================================================================
-  // EIGHT REALMS WORLD MAP & REALM SEALS MODAL
+  // EIGHT REALMS WORLD FAST-TRAVEL MAP & REALM SEALS MODAL
   // =========================================================================
   if (activeModal === 'map') {
     const toMap = (wx: number, wz: number) => ({
@@ -1189,6 +1428,8 @@ export const Modals: React.FC<ModalsProps> = ({
     const playerPt = toMap(hud.world.playerX, hud.world.playerZ);
     const playerDeg =
       (Math.atan2(Math.sin(hud.world.playerYaw), -Math.cos(hud.world.playerYaw)) * 180) / Math.PI;
+    const bossBlockingTravel = hud.boss.visible;
+    const unlockedWaystones = new Set(hud.world.unlockedWaystones);
 
     const gateways = [
       { label: 'Vine Arch', x: -140, z: -10, color: '#86efac' },
@@ -1201,35 +1442,49 @@ export const Modals: React.FC<ModalsProps> = ({
       <div
         data-ui-interactive="true"
         data-testid="world-map-modal"
-        className="fixed inset-0 z-40 flex items-center justify-center p-5"
+        className="fixed inset-0 z-40 flex items-center justify-center p-2.5 sm:p-5 safe-area-pad"
         style={{ background: 'rgba(6, 9, 16, 0.82)' }}
       >
         <div
-          className="w-full max-w-[920px] max-h-[86vh] rounded-xl border border-[#e5c16b]/50 flex flex-col overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.8)]"
+          className="w-full max-w-[960px] max-h-[92dvh] rounded-xl border border-[#e5c16b]/50 flex flex-col overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.8)]"
           style={{ background: 'rgba(13, 17, 29, 0.98)' }}
         >
-          <div className="px-5 py-3.5 border-b border-white/12 flex items-center justify-between gap-3">
+          <div className="px-4 sm:px-5 py-3 border-b border-white/12 flex items-center justify-between gap-3">
             <div>
-              <h3 className="font-display text-lg font-bold tracking-wider uppercase text-[#f0cf82]">
-                Atlas of the Eight Realms
+              <h3 className="font-display text-base sm:text-lg font-bold tracking-wider uppercase text-[#f0cf82]">
+                World Fast-Travel Map · Eight Realms
               </h3>
               <p className="text-xs text-[#a5b7d6]">
-                Discovered {hud.world.discoveredZones.length}/8 Realms · Realm Seals Lit:{' '}
+                Waystones Attuned:{' '}
+                <span className="text-[#62e8ff] font-bold">{hud.world.unlockedWaystones.length}/8</span>
+                {' · '}Realm Seals Lit:{' '}
                 <span className="text-[#f0cf82] font-bold">{hud.world.realmSeals.length}/6</span>
               </p>
             </div>
             <button
               type="button"
               onClick={onCloseModal}
-              className="px-3 py-1 rounded-md border border-white/20 bg-white/8 hover:bg-white/15 text-xs text-[#e6ecf7] cursor-pointer"
+              className="min-h-[40px] px-3 py-1.5 rounded-md border border-white/20 bg-white/8 hover:bg-white/15 text-xs text-[#e6ecf7] cursor-pointer"
             >
-              Close [N]
+              Close [M]
             </button>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_290px] overflow-y-auto custom-scroll">
+          {bossBlockingTravel && (
+            <div
+              data-testid="boss-fast-travel-warning"
+              className="px-4 py-2 bg-[#4a121b]/95 border-b border-[#ff5c5c]/55 text-xs font-semibold text-[#ffd1d1] flex items-center gap-2"
+            >
+              <Lock className="w-4 h-4 text-[#ff7b7b] shrink-0" />
+              <span>
+                Fast-Travel is sealed during an active boss fight ({hud.boss.name}). Defeat or retreat first.
+              </span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] flex-1 min-h-0 overflow-y-auto lg:overflow-hidden custom-scroll">
             {/* Interactive SVG Atlas */}
-            <div className="p-4 flex flex-col gap-3">
+            <div className="p-3.5 sm:p-4 flex flex-col gap-3 lg:overflow-y-auto custom-scroll">
               <svg
                 viewBox="0 0 540 360"
                 className="w-full h-auto rounded-lg bg-[#0b101c] border border-[#e5c16b]/25"
@@ -1302,24 +1557,56 @@ export const Modals: React.FC<ModalsProps> = ({
                   );
                 })}
 
-                {/* 8 Realm Nodes */}
+                {/* 8 Realm & Clickable Waystone Nodes */}
                 {ZONE_LIST.map((z) => {
                   const pt = toMap(z.center.x, z.center.z);
                   const discovered = hud.world.discoveredZones.includes(z.id);
+                  const wsUnlocked = unlockedWaystones.has(z.id);
+                  const wsDef = WAYSTONE_DEFS[z.id];
                   const isCurrent = hud.world.currentZoneId === z.id;
                   const bossDef = z.bossId ? BOSS_DEFS[z.bossId] : null;
                   const bossSlain = bossDef ? hud.world.defeatedBosses.includes(bossDef.id) : false;
                   const labelY = z.id === 'village' ? pt.y + 26 : pt.y + 23;
+                  const clickable = wsUnlocked && !bossBlockingTravel && !hud.downed.active;
                   return (
-                    <g key={z.id}>
+                    <g
+                      key={z.id}
+                      onClick={() => {
+                        if (wsUnlocked) onFastTravel(z.id);
+                      }}
+                      className={clickable ? 'cursor-pointer' : undefined}
+                    >
+                      {wsUnlocked && (
+                        <circle
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={isCurrent ? 18 : 15}
+                          fill="none"
+                          stroke={wsDef.runeHex}
+                          strokeWidth="1.6"
+                          strokeDasharray="3 2"
+                          opacity={bossBlockingTravel ? 0.3 : 0.85}
+                        />
+                      )}
                       <circle
                         cx={pt.x}
                         cy={pt.y}
                         r={isCurrent ? 14 : 11}
-                        fill={discovered ? z.mapColor : '#252e42'}
-                        stroke={isCurrent ? '#fff4cf' : bossSlain ? '#7ee3a2' : '#0b0e17'}
-                        strokeWidth={isCurrent ? 2.6 : 1.6}
-                        opacity={discovered ? 0.94 : 0.65}
+                        fill={discovered || wsUnlocked ? z.mapColor : '#252e42'}
+                        stroke={isCurrent ? '#fff4cf' : wsUnlocked ? wsDef.runeHex : '#0b0e17'}
+                        strokeWidth={isCurrent ? 2.6 : 1.7}
+                        opacity={discovered || wsUnlocked ? 0.94 : 0.65}
+                      />
+                      {/* Waystone Rune Diamond Badge */}
+                      <rect
+                        x={pt.x - 15}
+                        y={pt.y - 12}
+                        width={7.5}
+                        height={7.5}
+                        transform={`rotate(45 ${pt.x - 11.25} ${pt.y - 8.25})`}
+                        fill={wsUnlocked ? wsDef.runeHex : '#323c52'}
+                        stroke="#090c14"
+                        strokeWidth="1.1"
                       />
                       {bossDef && (
                         <circle
@@ -1335,22 +1622,26 @@ export const Modals: React.FC<ModalsProps> = ({
                         x={pt.x}
                         y={labelY}
                         textAnchor="middle"
-                        fill={isCurrent ? '#fff4cf' : discovered ? '#edf3ff' : '#8594b0'}
+                        fill={isCurrent ? '#fff4cf' : discovered || wsUnlocked ? '#edf3ff' : '#8594b0'}
                         style={{ fontSize: '9.8px', fontWeight: 700 }}
                       >
                         {z.id === 'village' ? 'Main Village' : z.name}
                       </text>
-                      {bossDef && (
-                        <text
-                          x={pt.x}
-                          y={labelY + 11}
-                          textAnchor="middle"
-                          fill={bossSlain ? '#7ee3a2' : '#fda4af'}
-                          style={{ fontSize: '8.3px', fontWeight: 600 }}
-                        >
-                          {bossSlain ? '✓ Seal Lit' : `Boss Lv.${bossDef.level}`}
-                        </text>
-                      )}
+                      <text
+                        x={pt.x}
+                        y={labelY + 11}
+                        textAnchor="middle"
+                        fill={wsUnlocked ? wsDef.runeHex : bossSlain ? '#7ee3a2' : '#94a3b8'}
+                        style={{ fontSize: '8.1px', fontWeight: 600 }}
+                      >
+                        {wsUnlocked
+                          ? '◆ Fast-Travel'
+                          : bossDef
+                            ? bossSlain
+                              ? '✓ Seal Lit'
+                              : `Boss Lv.${bossDef.level}`
+                            : 'Waystone Locked'}
+                      </text>
                     </g>
                   );
                 })}
@@ -1368,65 +1659,96 @@ export const Modals: React.FC<ModalsProps> = ({
 
               <div className="flex flex-wrap items-center gap-4 text-[11px] text-[#b4c4e0] px-1">
                 <span className="flex items-center gap-1.5">
+                  <span className="inline-block w-2.5 h-2.5 rotate-45 bg-[#62e8ff]" /> Attuned Waystone (Click to Warp)
+                </span>
+                <span className="flex items-center gap-1.5">
                   <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#ffe680]" /> You ({hud.locationName})
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#ef4444]" /> Active Boss
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#34d399]" /> Boss Defeated / Seal Lit
+                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#34d399]" /> Seal Lit ({hud.world.realmSeals.length}/6)
                 </span>
               </div>
             </div>
 
-            {/* Wing Bosses & Realm Seals Tracker */}
-            <div className="border-t lg:border-t-0 lg:border-l border-white/10 p-4 flex flex-col gap-2.5">
-              <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#f0cf82]">
-                Six Realm Seals ({hud.world.realmSeals.length}/6)
+            {/* Right Panel: Fast-Travel Waystone List & Seal Status */}
+            <div className="border-t lg:border-t-0 lg:border-l border-white/10 p-3.5 sm:p-4 lg:overflow-y-auto custom-scroll flex flex-col gap-2">
+              <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#62e8ff]">
+                Rune Waystones ({hud.world.unlockedWaystones.length}/8)
               </div>
-              <div className="flex flex-col gap-2">
-                {WING_BOSS_IDS.map((bId) => {
-                  const bd = BOSS_DEFS[bId];
-                  const z = ZONES[bd.zoneId];
-                  const defeated = hud.world.defeatedBosses.includes(bId);
+              <div className="flex flex-col gap-1.5">
+                {ZONE_LIST.map((z) => {
+                  const ws = WAYSTONE_DEFS[z.id];
+                  const unlocked = unlockedWaystones.has(z.id);
+                  const isCurrent = hud.world.currentZoneId === z.id;
+                  const bossDef = z.bossId ? BOSS_DEFS[z.bossId] : null;
+                  const bossSlain = bossDef ? hud.world.defeatedBosses.includes(bossDef.id) : false;
+                  const disabled = !unlocked || bossBlockingTravel || hud.downed.active;
                   return (
                     <div
-                      key={bId}
-                      className={`rounded-lg p-2.5 border text-xs ${
-                        defeated
-                          ? 'bg-[#34d399]/10 border-[#34d399]/45'
-                          : 'bg-white/4 border-white/10'
+                      key={z.id}
+                      className={`rounded-lg p-2.5 border text-xs flex items-center justify-between gap-2 ${
+                        unlocked
+                          ? 'bg-white/6 border-[#62e8ff]/35'
+                          : 'bg-white/3 border-white/10 opacity-70'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className={`font-bold ${defeated ? 'text-[#86efac]' : 'text-[#fff3d6]'}`}>
-                          {defeated ? '✓ ' : '◆ '}
-                          {bd.name}
-                        </span>
-                        <span className="font-mono-num text-[10px] text-[#b5c4de]">
-                          Lv.{bd.level}
-                        </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 font-bold text-[#fff4d4]">
+                          <span
+                            className="inline-block w-2 h-2 rotate-45 shrink-0"
+                            style={{ background: unlocked ? ws.runeHex : '#55627c' }}
+                          />
+                          <span className="truncate">{z.id === 'village' ? 'Main Village' : z.name}</span>
+                        </div>
+                        <div className="text-[10.5px] text-[#a5b7d6] truncate mt-0.5">
+                          {ws.name}
+                          {bossDef ? ` · ${bossSlain ? '✓ Seal Lit' : `Lv.${bossDef.level} Boss`}` : ''}
+                        </div>
                       </div>
-                      <div className="text-[11px] text-[#a6b8d8] mt-0.5">
-                        {z.name} · {defeated ? 'Seal Pedestal Lit' : bd.title}
-                      </div>
+                      <button
+                        type="button"
+                        data-testid={`fast-travel-${z.id}`}
+                        disabled={disabled}
+                        onClick={() => onFastTravel(z.id)}
+                        className={`min-h-[34px] px-2.5 py-1 rounded-md text-[11px] font-bold shrink-0 transition-colors ${
+                          !unlocked
+                            ? 'bg-white/5 border border-white/10 text-[#7f8fa8] cursor-not-allowed'
+                            : bossBlockingTravel
+                              ? 'bg-[#3d1720] border border-[#ff6b6b]/45 text-[#ffabab] cursor-not-allowed'
+                              : isCurrent
+                                ? 'bg-[#1a2b3f] border border-[#62e8ff]/55 text-[#9eeeff] hover:bg-[#233a54] cursor-pointer'
+                                : 'bg-[#62e8ff] hover:bg-[#8cf0ff] text-[#091522] cursor-pointer'
+                        }`}
+                      >
+                        {!unlocked ? 'Locked' : bossBlockingTravel ? 'Sealed' : isCurrent ? 'Warp Hub' : 'Travel'}
+                      </button>
                     </div>
                   );
                 })}
               </div>
 
               <div className="mt-1 pt-2.5 border-t border-white/10">
-                <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#d896ff] mb-1.5">
-                  Endgame Summit
+                <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#f0cf82] mb-1.5">
+                  Realm Seals ({hud.world.realmSeals.length}/6)
                 </div>
-                <div className="rounded-lg p-2.5 border border-[#c084fc]/35 bg-[#c084fc]/10 text-xs">
-                  <div className="flex justify-between font-bold text-[#f3d8ff]">
-                    <span>{BOSS_DEFS.boss_malakor.name}</span>
-                    <span className="font-mono-num text-[10px]">Lv.{BOSS_DEFS.boss_malakor.level}</span>
-                  </div>
-                  <div className="text-[11px] text-[#d7c6eb] mt-0.5">
-                    Dragon Realm · Multi-Phase Shadow Enrage
-                  </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {WING_BOSS_IDS.map((bId) => {
+                    const bd = BOSS_DEFS[bId];
+                    const defeated = hud.world.defeatedBosses.includes(bId);
+                    return (
+                      <div
+                        key={bId}
+                        className={`rounded px-2 py-1 border text-[10px] truncate ${
+                          defeated
+                            ? 'bg-[#34d399]/12 border-[#34d399]/45 text-[#86efac]'
+                            : 'bg-white/4 border-white/10 text-[#b7c5de]'
+                        }`}
+                      >
+                        {defeated ? '✓ ' : '◆ '}
+                        {ZONES[bd.zoneId].shortName}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -1440,32 +1762,35 @@ export const Modals: React.FC<ModalsProps> = ({
   // PAUSE / GAME MENU MODAL
   // =========================================================================
   if (activeModal === 'pause') {
+    const activePreset = GRAPHICS_PRESETS[hud.settings.graphicsQuality];
     return (
       <div
         data-ui-interactive="true"
-        className="fixed inset-0 z-40 flex items-center justify-center p-5"
+        data-testid="pause-modal"
+        className="fixed inset-0 z-40 flex items-center justify-center p-2.5 sm:p-5 safe-area-pad"
         style={{ background: 'rgba(6, 9, 16, 0.78)' }}
       >
         <div
-          className="w-full max-w-[720px] max-h-[86vh] rounded-xl border border-[#e5c16b]/45 flex flex-col overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
+          className="w-full max-w-[760px] max-h-[92dvh] rounded-xl border border-[#e5c16b]/45 flex flex-col overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.75)]"
           style={{ background: 'rgba(13, 17, 29, 0.98)' }}
         >
-          <div className="px-5 py-3.5 border-b border-white/12 flex items-center justify-between">
-            <h3 className="font-display text-lg font-bold tracking-wider uppercase text-[#f0cf82]">
-              Game Menu &amp; Controls
+          <div className="px-4 sm:px-5 py-3 border-b border-white/12 flex items-center justify-between gap-2">
+            <h3 className="font-display text-base sm:text-lg font-bold tracking-wider uppercase text-[#f0cf82]">
+              Game Menu &amp; Settings
             </h3>
             <button
               type="button"
+              data-testid="pause-resume-btn"
               onClick={onResume}
-              className="px-3 py-1 rounded-md border border-white/20 bg-white/8 hover:bg-white/15 text-xs text-[#e6ecf7] cursor-pointer"
+              className="min-h-[40px] px-3.5 py-1.5 rounded-md border border-white/20 bg-white/8 hover:bg-white/15 text-xs font-semibold text-[#e6ecf7] cursor-pointer"
             >
-              Resume [P]
+              Resume {hud.settings.touchControlsActive ? '' : '[P]'}
             </button>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-[248px_1fr] overflow-y-auto custom-scroll">
             {/* Left: Adventure & Audio Actions */}
-            <div className="p-5 flex flex-col gap-2.5 sm:border-r sm:border-white/10">
+            <div className="p-4 sm:p-5 flex flex-col gap-2.5 sm:border-r sm:border-white/10">
               <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#9eb0cf] mb-0.5">
                 Adventure
               </div>
@@ -1475,34 +1800,34 @@ export const Modals: React.FC<ModalsProps> = ({
                   onSave();
                   onResume();
                 }}
-                className="w-full py-2.5 rounded-lg bg-[#dfb152] hover:bg-[#ecc26a] text-[#141008] text-sm font-bold uppercase tracking-wider cursor-pointer"
+                className="w-full min-h-[44px] py-2.5 rounded-lg bg-[#dfb152] hover:bg-[#ecc26a] text-[#141008] text-sm font-bold uppercase tracking-wider cursor-pointer"
               >
-                Save Adventure [F5]
+                Save Adventure
               </button>
 
               <button
                 type="button"
                 disabled={!hud.saveMeta}
                 onClick={onLoad}
-                className="w-full py-2.5 rounded-lg bg-[#1a2235] hover:bg-[#24304a] border border-[#e5c16b]/40 text-[#f3e6c4] text-sm font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                className="w-full min-h-[44px] py-2.5 rounded-lg bg-[#1a2235] hover:bg-[#24304a] border border-[#e5c16b]/40 text-[#f3e6c4] text-sm font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                Load Last Save [F9]
+                Load Last Save
               </button>
 
               <button
                 type="button"
                 onClick={onOpenMap}
-                className="w-full py-2.5 rounded-lg bg-[#1a2235] hover:bg-[#24304a] border border-[#e5c16b]/40 text-[#f3e6c4] text-sm font-semibold cursor-pointer"
+                className="w-full min-h-[44px] py-2.5 rounded-lg bg-[#1a2235] hover:bg-[#24304a] border border-[#e5c16b]/40 text-[#f3e6c4] text-sm font-semibold cursor-pointer"
               >
-                Eight Realms Map [N]
+                Eight Realms Map
               </button>
 
               <button
                 type="button"
                 onClick={onOpenCoop}
-                className="w-full py-2.5 rounded-lg bg-[#1a2235] hover:bg-[#24304a] border border-[#e5c16b]/40 text-[#f3e6c4] text-sm font-semibold cursor-pointer"
+                className="w-full min-h-[44px] py-2.5 rounded-lg bg-[#1a2235] hover:bg-[#24304a] border border-[#e5c16b]/40 text-[#f3e6c4] text-sm font-semibold cursor-pointer"
               >
-                Co-op 2–10P Host / Join [M]
+                Co-op 2–10P Host / Join
               </button>
 
               {hud.party.canWarpToHost && (
@@ -1513,7 +1838,7 @@ export const Modals: React.FC<ModalsProps> = ({
                     onWarpToHost();
                     onResume();
                   }}
-                  className="w-full py-2.5 rounded-lg bg-[#203247] hover:bg-[#29405b] border border-[#72d4ff]/55 text-[#d8f3ff] text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full min-h-[44px] py-2.5 rounded-lg bg-[#203247] hover:bg-[#29405b] border border-[#72d4ff]/55 text-[#d8f3ff] text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Navigation className="w-4 h-4 text-[#72d4ff]" />
                   Teleport to Host
@@ -1524,7 +1849,7 @@ export const Modals: React.FC<ModalsProps> = ({
                 type="button"
                 data-testid="pause-manage-companions"
                 onClick={onOpenGuildBoard}
-                className="w-full py-2.5 rounded-lg bg-[#1a2235] hover:bg-[#24304a] border border-[#34d399]/40 text-[#c9fae0] text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full min-h-[44px] py-2.5 rounded-lg bg-[#1a2235] hover:bg-[#24304a] border border-[#34d399]/40 text-[#c9fae0] text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Users className="w-4 h-4 text-[#68d99a]" />
                 AI Companions ({hud.party.companions.length}/{hud.party.maxAllowedCompanions})
@@ -1534,14 +1859,14 @@ export const Modals: React.FC<ModalsProps> = ({
                 <button
                   type="button"
                   onClick={onToggleMusic}
-                  className="flex-1 py-2 rounded-lg bg-white/6 hover:bg-white/12 border border-white/15 text-xs font-semibold text-[#e6ecf7] cursor-pointer"
+                  className="flex-1 min-h-[42px] py-2 rounded-lg bg-white/6 hover:bg-white/12 border border-white/15 text-xs font-semibold text-[#e6ecf7] cursor-pointer"
                 >
                   Music: {hud.audio.musicEnabled ? 'ON' : 'OFF'}
                 </button>
                 <button
                   type="button"
                   onClick={onToggleSFX}
-                  className="flex-1 py-2 rounded-lg bg-white/6 hover:bg-white/12 border border-white/15 text-xs font-semibold text-[#e6ecf7] cursor-pointer"
+                  className="flex-1 min-h-[42px] py-2 rounded-lg bg-white/6 hover:bg-white/12 border border-white/15 text-xs font-semibold text-[#e6ecf7] cursor-pointer"
                 >
                   SFX: {hud.audio.sfxEnabled ? 'ON' : 'OFF'}
                 </button>
@@ -1550,14 +1875,107 @@ export const Modals: React.FC<ModalsProps> = ({
               <button
                 type="button"
                 onClick={onReturnTitle}
-                className="w-full mt-auto pt-2.5 pb-2.5 rounded-lg bg-white/6 hover:bg-white/12 border border-white/20 text-xs font-semibold text-[#cfd8ea] cursor-pointer"
+                className="w-full min-h-[42px] mt-auto pt-2.5 pb-2.5 rounded-lg bg-white/6 hover:bg-white/12 border border-white/20 text-xs font-semibold text-[#cfd8ea] cursor-pointer"
               >
                 Return to Main Menu
               </button>
             </div>
 
-            {/* Right: Class-Adaptive Controls Guide */}
-            <div className="p-5 flex flex-col gap-4">
+            {/* Right: Mobile/Touch & Graphics Settings + Class-Adaptive Controls Guide */}
+            <div className="p-4 sm:p-5 flex flex-col gap-4 border-t sm:border-t-0 border-white/10">
+              {/* Mobile, Touch & Graphics Settings Panel */}
+              <div
+                data-testid="pause-mobile-settings"
+                className="rounded-lg bg-white/4 border border-[#e5c16b]/25 p-3.5 flex flex-col gap-3"
+              >
+                <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#f0cf82]">
+                  Touch &amp; Graphics Settings
+                </div>
+
+                {/* Touch Controls Mode: Auto / On / Off */}
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#cfd8ea] font-semibold">Touch Controls</span>
+                    <span className="text-[11px] font-mono-num text-[#8ad8ff]">
+                      {hud.settings.touchControlsActive ? 'Active' : 'Hidden'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Touch Controls Mode">
+                    {(['auto', 'on', 'off'] as const).map((modeOpt) => {
+                      const active = hud.settings.touchMode === modeOpt;
+                      return (
+                        <button
+                          key={modeOpt}
+                          type="button"
+                          data-testid={`setting-touch-${modeOpt}`}
+                          onClick={() => onSetTouchMode(modeOpt)}
+                          className={`min-h-[40px] py-1.5 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer border transition-colors ${
+                            active
+                              ? 'bg-[#dfb152] text-[#141008] border-[#f6dc93]'
+                              : 'bg-[#141c2e] hover:bg-[#1e2942] border-white/15 text-[#cbd7ec]'
+                          }`}
+                        >
+                          {modeOpt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Touch Look Sensitivity Slider */}
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <label htmlFor="touch-sensitivity-slider" className="text-[#cfd8ea] font-semibold">
+                      Touch Sensitivity
+                    </label>
+                    <span className="font-mono-num text-xs font-bold text-[#f0cf82]">
+                      {hud.settings.touchSensitivity.toFixed(1)}×
+                    </span>
+                  </div>
+                  <input
+                    id="touch-sensitivity-slider"
+                    data-testid="setting-touch-sensitivity"
+                    type="range"
+                    min={0.4}
+                    max={2.2}
+                    step={0.1}
+                    value={hud.settings.touchSensitivity}
+                    onChange={(e) => onSetTouchSensitivity(parseFloat(e.target.value))}
+                    className="w-full accent-[#dfb152] h-6 cursor-pointer"
+                  />
+                </div>
+
+                {/* Graphics Quality Preset: High / Medium / Mobile Lite */}
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#cfd8ea] font-semibold">Graphics Quality</span>
+                    <span className="text-[10px] font-mono-num text-[#9eb2d4] truncate max-w-[190px]">
+                      {activePreset.shortDesc}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Graphics Quality">
+                    {GRAPHICS_PRESET_LIST.map((preset) => {
+                      const active = hud.settings.graphicsQuality === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          data-testid={`setting-graphics-${preset.id}`}
+                          onClick={() => onSetGraphicsQuality(preset.id)}
+                          className={`min-h-[40px] py-1.5 px-1.5 rounded-md text-[11px] font-bold cursor-pointer border transition-colors ${
+                            active
+                              ? 'bg-[#dfb152] text-[#141008] border-[#f6dc93]'
+                              : 'bg-[#141c2e] hover:bg-[#1e2942] border-white/15 text-[#cbd7ec]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
               {(() => {
                 const classDef = getClassDef(hud.stats.playerClass);
                 return (
@@ -1567,28 +1985,32 @@ export const Modals: React.FC<ModalsProps> = ({
                     </div>
                     <div className="grid grid-cols-1 gap-1.5 text-xs">
                       <div className="flex justify-between gap-3 rounded-md bg-white/4 px-3 py-1.5 border border-white/8">
-                        <span className="font-mono-num font-bold text-[#f0cf82]">LMB Tap / F</span>
+                        <span className="font-mono-num font-bold text-[#f0cf82]">
+                          {hud.settings.touchControlsActive ? 'Tap Attack' : 'LMB Tap / F'}
+                        </span>
                         <span className="text-[#dce5f5] text-right">{classDef.skills.lightName}</span>
                       </div>
                       <div className="flex justify-between gap-3 rounded-md bg-white/4 px-3 py-1.5 border border-white/8">
                         <span className="font-mono-num font-bold text-[#f0cf82]">
-                          Hold LMB / Shift+LMB / R
+                          {hud.settings.touchControlsActive ? 'Hold Attack' : 'Hold LMB / Shift+LMB / R'}
                         </span>
                         <span className="text-[#dce5f5] text-right">{classDef.skills.heavyName}</span>
                       </div>
                       <div className="flex justify-between gap-3 rounded-md bg-white/4 px-3 py-1.5 border border-white/8">
-                        <span className="font-mono-num font-bold text-[#8ad8ff]">RMB Hold / Tap</span>
+                        <span className="font-mono-num font-bold text-[#8ad8ff]">
+                          {hud.settings.touchControlsActive ? 'Hold / Tap Guard' : 'RMB Hold / Tap'}
+                        </span>
                         <span className="text-[#dce5f5] text-right">{classDef.skills.defenseName}</span>
                       </div>
                       <div className="flex justify-between gap-3 rounded-md bg-white/4 px-3 py-1.5 border border-white/8">
                         <span className="font-mono-num font-bold text-[#8ad8ff]">
-                          Alt / C / 2xWASD
+                          {hud.settings.touchControlsActive ? 'Dodge Button' : 'Alt / C / 2xWASD'}
                         </span>
                         <span className="text-[#dce5f5] text-right">Dodge Roll (i-Frames)</span>
                       </div>
                       <div className="flex justify-between gap-3 rounded-md bg-white/4 px-3 py-1.5 border border-white/8">
                         <span className="font-mono-num font-bold text-[#f0cf82]">
-                          V / Middle Click
+                          {hud.settings.touchControlsActive ? 'Lock Button' : 'V / Middle Click'}
                         </span>
                         <span className="text-[#dce5f5] text-right">Target Lock-On</span>
                       </div>
@@ -1597,46 +2019,51 @@ export const Modals: React.FC<ModalsProps> = ({
                 );
               })()}
 
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#9eb0cf] mb-1.5">
-                    Movement
+              {!hud.settings.touchControlsActive && (
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#9eb0cf] mb-1.5">
+                      Movement
+                    </div>
+                    <ul className="flex flex-col gap-1 text-[#cfd8ea]">
+                      <li>
+                        <span className="font-mono-num font-bold text-[#f0cf82]">WASD</span> Move
+                      </li>
+                      <li>
+                        <span className="font-mono-num font-bold text-[#f0cf82]">Space</span> Jump
+                      </li>
+                      <li>
+                        <span className="font-mono-num font-bold text-[#f0cf82]">Shift</span> Sprint
+                      </li>
+                      <li>
+                        <span className="font-mono-num font-bold text-[#f0cf82]">Mouse / MMB</span> Look / Orbit
+                      </li>
+                    </ul>
                   </div>
-                  <ul className="flex flex-col gap-1 text-[#cfd8ea]">
-                    <li>
-                      <span className="font-mono-num font-bold text-[#f0cf82]">WASD</span> Move
-                    </li>
-                    <li>
-                      <span className="font-mono-num font-bold text-[#f0cf82]">Space</span> Jump
-                    </li>
-                    <li>
-                      <span className="font-mono-num font-bold text-[#f0cf82]">Shift</span> Sprint
-                    </li>
-                    <li>
-                      <span className="font-mono-num font-bold text-[#f0cf82]">Mouse / MMB</span> Look / Orbit
-                    </li>
-                  </ul>
-                </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#9eb0cf] mb-1.5">
-                    Adventure
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#9eb0cf] mb-1.5">
+                      Adventure
+                    </div>
+                    <ul className="flex flex-col gap-1 text-[#cfd8ea]">
+                      <li>
+                        <span className="font-mono-num font-bold text-[#f0cf82] mr-1">E</span>Talk / Loot / Revive
+                      </li>
+                      <li>
+                        <span className="font-mono-num font-bold text-[#f0cf82] mr-1">Q</span>Drink Potion
+                      </li>
+                      <li>
+                        <span className="font-mono-num font-bold text-[#f0cf82] mr-1">H · M</span>Mount · Fast-Travel Map
+                      </li>
+                      <li>
+                        <span className="font-mono-num font-bold text-[#f0cf82] mr-1">I / J / O</span>Bag &amp; Pets / Quests / Co-op
+                      </li>
+                      <li>
+                        <span className="font-mono-num font-bold text-[#f0cf82] mr-1">T/Enter · Y · G</span>Chat · Time · Hide Guide
+                      </li>
+                    </ul>
                   </div>
-                  <ul className="flex flex-col gap-1 text-[#cfd8ea]">
-                    <li>
-                      <span className="font-mono-num font-bold text-[#f0cf82] mr-1">E</span>Talk / Loot / Revive
-                    </li>
-                    <li>
-                      <span className="font-mono-num font-bold text-[#f0cf82] mr-1">Q</span>Drink Potion
-                    </li>
-                    <li>
-                      <span className="font-mono-num font-bold text-[#f0cf82] mr-1">I / J / M / N</span>Bag / Quests / Co-op / Map
-                    </li>
-                    <li>
-                      <span className="font-mono-num font-bold text-[#f0cf82] mr-1">T/Enter · Y</span>Party Chat · Fast Time
-                    </li>
-                  </ul>
                 </div>
-              </div>
+              )}
             </div>
           </div>
         </div>

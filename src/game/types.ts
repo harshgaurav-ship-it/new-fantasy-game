@@ -1,4 +1,6 @@
 import type { PlayerClassId } from './classes';
+import type { GraphicsQuality, TouchControlsMode } from './mobileSettings';
+import type { MountId, PetId } from './phase5Data';
 
 export type ItemType = 'weapon' | 'armor' | 'consumable' | 'trophy';
 export type ItemRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
@@ -163,6 +165,11 @@ export interface SavePayload {
   storyFlags?: Record<string, boolean>;
   unlockedTitles?: string[];
   activeTitleId?: string | null;
+  unlockedWaystones?: ZoneId[];
+  unlockedMounts?: MountId[];
+  unlockedPets?: PetId[];
+  equippedMountId?: MountId;
+  equippedPetId?: PetId | null;
   enemiesSlain?: number;
   playTimeSeconds?: number;
   savedAt?: number;
@@ -204,6 +211,9 @@ export interface NetPlayerState {
   titleName?: string | null;
   weaponId: string;
   armorId: string;
+  mounted?: boolean;
+  mountId?: MountId;
+  petId?: PetId | null;
   downed?: boolean;
   downedTimer?: number;
   reviveProgress?: number;
@@ -339,11 +349,21 @@ export interface HUDSnapshot {
   world: {
     currentZoneId: ZoneId;
     discoveredZones: ZoneId[];
+    unlockedWaystones: ZoneId[];
     defeatedBosses: string[];
     realmSeals: string[];
     playerX: number;
     playerZ: number;
     playerYaw: number;
+  };
+  mounts: {
+    mounted: boolean;
+    equippedMountId: MountId;
+    unlockedMounts: MountId[];
+  };
+  pets: {
+    equippedPetId: PetId | null;
+    unlockedPets: PetId[];
   };
   party: {
     connected: boolean;
@@ -417,5 +437,12 @@ export interface HUDSnapshot {
       screenY: number;
       visible: boolean;
     } | null;
+  };
+  settings: {
+    touchMode: TouchControlsMode;
+    touchSensitivity: number;
+    graphicsQuality: GraphicsQuality;
+    touchControlsActive: boolean;
+    isMobileDevice: boolean;
   };
 }

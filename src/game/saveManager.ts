@@ -1,4 +1,13 @@
 import { getClassDef, normalizePlayerClass } from './classes';
+import {
+  DEFAULT_MOUNT_ID,
+  DEFAULT_PET_ID,
+  normalizeMountId,
+  normalizePetId,
+  normalizeUnlockedMounts,
+  normalizeUnlockedPets,
+  normalizeUnlockedWaystones,
+} from './phase5Data';
 import { ALL_ZONE_IDS } from './worldData';
 import type { SaveMeta, SavePayload, ZoneId } from './types';
 
@@ -50,6 +59,18 @@ export const SaveManager = {
     if (!store) return false;
     try {
       const normalizedClass = normalizePlayerClass(payload.playerClass ?? payload.stats?.playerClass);
+      const unlockedWaystones = normalizeUnlockedWaystones(payload.unlockedWaystones);
+      const unlockedMounts = normalizeUnlockedMounts(payload.unlockedMounts);
+      const unlockedPets = normalizeUnlockedPets(payload.unlockedPets);
+      const equippedMountId = normalizeMountId(payload.equippedMountId);
+      const safeEquippedMount = unlockedMounts.includes(equippedMountId) ? equippedMountId : DEFAULT_MOUNT_ID;
+      const equippedPetId =
+        payload.equippedPetId === null
+          ? null
+          : unlockedPets.includes(normalizePetId(payload.equippedPetId))
+            ? normalizePetId(payload.equippedPetId)
+            : DEFAULT_PET_ID;
+
       const record: SavePayload = {
         ...payload,
         playerClass: normalizedClass,
@@ -59,6 +80,11 @@ export const SaveManager = {
         storyFlags: normalizeStoryFlags(payload.storyFlags),
         unlockedTitles: normalizeStringList(payload.unlockedTitles),
         activeTitleId: typeof payload.activeTitleId === 'string' && payload.activeTitleId.length > 0 ? payload.activeTitleId : null,
+        unlockedWaystones,
+        unlockedMounts,
+        unlockedPets,
+        equippedMountId: safeEquippedMount,
+        equippedPetId,
         stats: {
           ...payload.stats,
           playerClass: normalizedClass,
@@ -85,6 +111,18 @@ export const SaveManager = {
         typeof parsed.activeTitleId === 'string' && unlockedTitles.includes(parsed.activeTitleId)
           ? parsed.activeTitleId
           : null;
+      const unlockedWaystones = normalizeUnlockedWaystones(parsed.unlockedWaystones);
+      const unlockedMounts = normalizeUnlockedMounts(parsed.unlockedMounts);
+      const unlockedPets = normalizeUnlockedPets(parsed.unlockedPets);
+      const rawMount = normalizeMountId(parsed.equippedMountId);
+      const equippedMountId = unlockedMounts.includes(rawMount) ? rawMount : DEFAULT_MOUNT_ID;
+      const equippedPetId =
+        parsed.equippedPetId === null
+          ? null
+          : unlockedPets.includes(normalizePetId(parsed.equippedPetId))
+            ? normalizePetId(parsed.equippedPetId)
+            : DEFAULT_PET_ID;
+
       return {
         ...parsed,
         playerClass,
@@ -94,6 +132,11 @@ export const SaveManager = {
         storyFlags: normalizeStoryFlags(parsed.storyFlags),
         unlockedTitles,
         activeTitleId,
+        unlockedWaystones,
+        unlockedMounts,
+        unlockedPets,
+        equippedMountId,
+        equippedPetId,
         stats: parsed.stats ? { ...parsed.stats, playerClass } : parsed.stats,
       };
     } catch {

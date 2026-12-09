@@ -1,6 +1,7 @@
 import { clamp, ITEM_DB } from './worldData';
 import { DEFAULT_PLAYER_CLASS, getClassDef, normalizePlayerClass, type PlayerClassDef, type PlayerClassId } from './classes';
 import type { InventoryEntry, ItemDef, SerializedStats } from './types';
+import type { PetPassiveBonuses } from './phase5Data';
 
 export class PlayerStats {
   playerClass: PlayerClassId = DEFAULT_PLAYER_CLASS;
@@ -18,6 +19,10 @@ export class PlayerStats {
   mana = 100;
   timeSinceHit = 10;
   inventory: InventoryEntry[] = [];
+  petDefenseMult = 1;
+  petRegenMult = 1;
+  petGoldMult = 1;
+  petCritChanceBonus = 0;
 
   private onLevelUp: (level: number) => void;
   private onEquipVisuals: (weapon: ItemDef, armor: ItemDef, playerClass: PlayerClassId) => void;
@@ -135,8 +140,16 @@ export class PlayerStats {
     return Math.max(6, this.baseAtk + this.classDef.atkBonus + (this.equippedWeapon?.atk ?? 0));
   }
 
+  setPetBonuses(bonuses: PetPassiveBonuses): void {
+    this.petDefenseMult = bonuses.defenseMult;
+    this.petRegenMult = bonuses.regenMult;
+    this.petGoldMult = bonuses.goldMult;
+    this.petCritChanceBonus = bonuses.critChanceBonus;
+  }
+
   get defense(): number {
-    return Math.max(0, this.classDef.defBonus + (this.equippedArmor?.def ?? 0));
+    const baseDef = Math.max(0, this.classDef.defBonus + (this.equippedArmor?.def ?? 0));
+    return Math.round(baseDef * this.petDefenseMult);
   }
 
   addItem(itemId: string, qty = 1): void {
@@ -237,15 +250,15 @@ export class PlayerStats {
     this.mana = Math.min(this.maxMana, this.mana + amount);
   }
 
-  update(dt: number, isSprinting: boolean, isAttacking: boolean): void {
+  update(dt: number, isSprinting: boolean, isAttacking: boolean, staminaDrainScale = 1): void {
     this.timeSinceHit += dt;
     if (isSprinting) {
-      this.stamina = Math.max(0, this.stamina - 17 * dt);
+      this.stamina = Math.max(0, this.stamina - 17 * staminaDrainScale * dt);
     } else if (!isAttacking) {
-      this.stamina = Math.min(this.maxStamina, this.stamina + 23 * dt);
+      this.stamina = Math.min(this.maxStamina, this.stamina + 23 * this.petRegenMult * dt);
     }
     if (this.classDef.usesMana) {
-      this.mana = Math.min(this.maxMana, this.mana + this.classDef.manaRegen * dt);
+      this.mana = Math.min(this.maxMana, this.mana + this.classDef.manaRegen * this.petRegenMult * dt);
     }
     if (this.timeSinceHit > 7.5 && this.hp > 0 && this.hp < this.maxHp) {
       this.hp = Math.min(this.maxHp, this.hp + 3 * dt);

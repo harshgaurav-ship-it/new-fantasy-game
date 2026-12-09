@@ -721,8 +721,9 @@ export function computeAttackDamage(
   empowered: boolean,
   rollRand: number,
   critRand: number,
+  extraCritChance = 0,
 ): { damage: number; isCrit: boolean } {
-  const isCrit = critRand < 0.2 + spec.critBonus;
+  const isCrit = critRand < 0.2 + spec.critBonus + extraCritChance;
   const variance = 0.9 + rollRand * 0.2;
   const empMult = empowered ? EMPOWERED_COUNTER_MULT : 1.0;
   const critMult = isCrit ? 1.55 : 1.0;

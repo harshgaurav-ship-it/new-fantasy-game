@@ -4,6 +4,7 @@ import { PLAYER_CLASS_LIST, type PlayerClassDef, type PlayerClassId } from '../g
 interface ClassSelectModalProps {
   currentClass: PlayerClassId;
   required: boolean;
+  touchControlsActive?: boolean;
   onSelectClass: (cls: PlayerClassId) => void;
   onClose: () => void;
 }
@@ -182,7 +183,7 @@ const ClassCard: React.FC<{
         type="button"
         data-class-select={cls.id}
         onClick={onSelect}
-        className="w-full py-2.5 px-3 rounded-lg text-xs font-bold uppercase tracking-[0.14em] transition-opacity hover:opacity-95 active:scale-[0.99] cursor-pointer"
+        className="w-full min-h-[44px] py-2.5 px-3 rounded-lg text-xs font-bold uppercase tracking-[0.14em] transition-opacity hover:opacity-95 active:scale-[0.99] cursor-pointer"
         style={{
           backgroundColor: cls.accentHex,
           color: '#10141f',
@@ -197,59 +198,73 @@ const ClassCard: React.FC<{
 export const ClassSelectModal: React.FC<ClassSelectModalProps> = ({
   currentClass,
   required,
+  touchControlsActive = false,
   onSelectClass,
   onClose,
 }) => {
   return (
     <div
       data-ui-interactive="true"
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center p-4 sm:p-6 overflow-y-auto select-none"
+      data-testid="class-select-modal"
+      className="fixed inset-0 z-50 overflow-y-auto custom-scroll safe-area-pad select-none"
       style={{ background: 'rgba(6, 9, 16, 0.90)' }}
     >
-      <div className="w-full max-w-[1160px] flex flex-col items-center my-auto">
-        <div className="text-center mb-5 max-w-2xl">
-          <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-[#e8c166]">
-            {required ? "Summoning Circle · Awakening" : "Elderbrook Class Shrine"}
-          </p>
-          <h2 className="font-display text-2xl sm:text-4xl font-bold tracking-[0.06em] text-[#fff6df] mt-1">
-            Choose Your Hero&apos;s Blessing
-          </h2>
-          <p className="text-xs sm:text-sm text-[#c4d2e8] mt-1.5">
-            {required
-              ? 'Bind your spirit to one of Aethelgaard’s four starter callings. You can switch anytime at the Class Shrine without losing levels or quests.'
-              : 'Change your calling freely — your Hero level, XP, inventory, and quest progress are always preserved.'}
-          </p>
-        </div>
+      <div className="min-h-full flex flex-col items-center justify-center p-3 sm:p-6">
+        <div className="w-full max-w-[1160px] flex flex-col items-center my-auto">
+          <div className="text-center mb-4 sm:mb-5 max-w-2xl">
+            <p className="text-[11px] font-bold uppercase tracking-[0.24em] text-[#e8c166]">
+              {required ? 'Summoning Circle · Awakening' : 'Elderbrook Class Shrine'}
+            </p>
+            <h2 className="font-display text-xl sm:text-4xl font-bold tracking-[0.06em] text-[#fff6df] mt-1">
+              Choose Your Hero&apos;s Blessing
+            </h2>
+            <p className="text-xs sm:text-sm text-[#c4d2e8] mt-1.5">
+              {required
+                ? 'Bind your spirit to one of Aethelgaard’s four starter callings. You can switch anytime at the Class Shrine without losing levels or quests.'
+                : 'Change your calling freely — your Hero level, XP, inventory, and quest progress are always preserved.'}
+            </p>
+          </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 w-full">
-          {PLAYER_CLASS_LIST.map((cls) => (
-            <ClassCard
-              key={cls.id}
-              cls={cls}
-              isCurrent={cls.id === currentClass}
-              required={required}
-              onSelect={() => onSelectClass(cls.id)}
-            />
-          ))}
-        </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5 w-full">
+            {PLAYER_CLASS_LIST.map((cls) => (
+              <ClassCard
+                key={cls.id}
+                cls={cls}
+                isCurrent={cls.id === currentClass}
+                required={required}
+                onSelect={() => onSelectClass(cls.id)}
+              />
+            ))}
+          </div>
 
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-4 text-xs text-[#9cb0d4]">
-          <span>
-            Unified Controls: <strong className="text-[#f0cf82] font-mono-num">LMB/F</strong> Light ·{' '}
-            <strong className="text-[#f0cf82] font-mono-num">Hold LMB/R</strong> Heavy ·{' '}
-            <strong className="text-[#8ad8ff] font-mono-num">RMB</strong> Skill ·{' '}
-            <strong className="text-[#8ad8ff] font-mono-num">Alt/C</strong> Dodge ·{' '}
-            <strong className="text-[#f0cf82] font-mono-num">V</strong> Lock-On
-          </span>
-          {!required && (
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-1.5 rounded-lg border border-white/20 bg-white/8 hover:bg-white/14 text-xs font-semibold text-[#e6ecf7] cursor-pointer"
-            >
-              Keep Current Class [ESC]
-            </button>
-          )}
+          <div className="mt-4 pb-2 flex flex-wrap items-center justify-center gap-3 sm:gap-4 text-xs text-[#9cb0d4] text-center">
+            {touchControlsActive ? (
+              <span>
+                Touch Controls: <strong className="text-[#f0cf82]">Tap Attack</strong> Light ·{' '}
+                <strong className="text-[#f0cf82]">Hold Attack</strong> Heavy ·{' '}
+                <strong className="text-[#8ad8ff]">Guard/Aim/Ward</strong> Skill ·{' '}
+                <strong className="text-[#8ad8ff]">Dodge</strong> Roll ·{' '}
+                <strong className="text-[#f0cf82]">Lock</strong> Target
+              </span>
+            ) : (
+              <span>
+                Unified Controls: <strong className="text-[#f0cf82] font-mono-num">LMB/F</strong> Light ·{' '}
+                <strong className="text-[#f0cf82] font-mono-num">Hold LMB/R</strong> Heavy ·{' '}
+                <strong className="text-[#8ad8ff] font-mono-num">RMB</strong> Skill ·{' '}
+                <strong className="text-[#8ad8ff] font-mono-num">Alt/C</strong> Dodge ·{' '}
+                <strong className="text-[#f0cf82] font-mono-num">V</strong> Lock-On
+              </span>
+            )}
+            {!required && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[44px] px-4 py-2 rounded-lg border border-white/20 bg-white/8 hover:bg-white/14 text-xs font-semibold text-[#e6ecf7] cursor-pointer"
+              >
+                Keep Current Class {!touchControlsActive ? '[ESC]' : ''}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>
